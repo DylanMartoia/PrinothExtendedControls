@@ -1,0 +1,7 @@
+# Archives de publication / release archives
+*.zip
+
+# Fichiers système / system files
+Thumbs.db
+desktop.ini
+.DS_Store
