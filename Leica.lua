@@ -1022,7 +1022,6 @@ function listener:closeGame() shutdown() end
 
 if D then
     EventManager.addModListener(listener)
-    log("chargé (tablette Leica iCON alpine)")
 else
     log("ERREUR : LeicaData.lua non chargé")
 end

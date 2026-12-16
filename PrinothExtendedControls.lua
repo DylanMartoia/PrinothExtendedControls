@@ -8,7 +8,7 @@
 -- la fraise se décale latéralement en restant parallèle (parallélogramme).
 -- Les axes des os ne sont pas documentés : une calibration automatique les mesure.
 
-local T = { version = "1.3.0" }
+local T = { version = "1.4.0" }
 
 -- ---------- Textes affichés (français si le jeu est en français, sinon anglais) ----------
 local TXT = {
@@ -19,6 +19,9 @@ local TXT = {
         sndEngine = "Moteur des Prinoth", sndEngineDesc = "Volume du moteur des dameuses Prinoth (mod Prinoth Extended Controls).",
         sndTracks = "Chenilles des Prinoth", sndTracksDesc = "Volume des chenilles et de la neige des dameuses Prinoth (mod Prinoth Extended Controls).",
         sndSignals = "Bips et klaxon des Prinoth", sndSignalsDesc = "Volume du bip de recul, du bip de marche avant et du klaxon des dameuses Prinoth (mod Prinoth Extended Controls).",
+        sndEnginePB = "Moteur des PistenBully", sndEnginePBDesc = "Volume du moteur des dameuses Kässbohrer PistenBully (mod Prinoth Extended Controls).",
+        sndTracksPB = "Chenilles des PistenBully", sndTracksPBDesc = "Volume des chenilles et de la neige des dameuses Kässbohrer PistenBully (mod Prinoth Extended Controls).",
+        sndSignalsPB = "Bips et klaxon des PistenBully", sndSignalsPBDesc = "Volume du bip de recul, du bip de marche avant et du klaxon des dameuses Kässbohrer PistenBully (mod Prinoth Extended Controls).",
         modTag = " (mod Prinoth Extended Controls)",
         keyShiftLeft = "Fraise : décalage à gauche", keyShiftCenter = "Fraise : recentrer",
         keyShiftRight = "Fraise : décalage à droite", keyDepthLess = "Fraise : moins profond",
@@ -33,6 +36,9 @@ local TXT = {
         sndEngine = "Prinoth engine", sndEngineDesc = "Engine volume of the Prinoth groomers (Prinoth Extended Controls mod).",
         sndTracks = "Prinoth tracks", sndTracksDesc = "Track and snow volume of the Prinoth groomers (Prinoth Extended Controls mod).",
         sndSignals = "Prinoth beeps and horn", sndSignalsDesc = "Volume of the reverse beep, forward beep and horn of the Prinoth groomers (Prinoth Extended Controls mod).",
+        sndEnginePB = "PistenBully engine", sndEnginePBDesc = "Engine volume of the Kässbohrer PistenBully groomers (Prinoth Extended Controls mod).",
+        sndTracksPB = "PistenBully tracks", sndTracksPBDesc = "Track and snow volume of the Kässbohrer PistenBully groomers (Prinoth Extended Controls mod).",
+        sndSignalsPB = "PistenBully beeps and horn", sndSignalsPBDesc = "Volume of the reverse beep, forward beep and horn of the Kässbohrer PistenBully groomers (Prinoth Extended Controls mod).",
         modTag = " (Prinoth Extended Controls mod)",
         keyShiftLeft = "Tiller: shift left", keyShiftCenter = "Tiller: center",
         keyShiftRight = "Tiller: shift right", keyDepthLess = "Tiller: shallower",
@@ -76,6 +82,9 @@ local YAW_MAX_DEG = 6
 local YAW_DIVERGE_DEG = 8
 
 local function log(s) print("[Prinoth EC] " .. tostring(s)) end
+-- Résultats multiples d'un appel (nil compris), pour les rendre tels quels après coup
+local function packResults(...) return { n = select("#", ...), ... } end
+local unpackResults = unpack or table.unpack
 local function clamp(x, lo, hi) return math.max(lo, math.min(hi, x)) end
 local function cm(m) return string.format("%d cm", math.floor(m * 100 + (m >= 0 and 0.5 or -0.5))) end
 
@@ -111,13 +120,32 @@ local function vehicleName(v)
     return n
 end
 
-local function getTiller()
+-- ---------- Kässbohrer PistenBully ----------
+-- Les touches du mod fonctionnent aussi sur les PistenBully 100, 600, 600 W, 800 et 800 W.
+-- Le panneau HUD, l'écran de bord et la tablette Leica restent réservés aux Prinoth :
+-- seules les fonctions des touches demandent les PistenBully (paramètre « controls »).
+local PB_NAMES = {
+    pistenbully100 = true, pistenbully600 = true, pistenbully600w = true, pistenbully600winch = true,
+    pistenbully800 = true, pistenbully800w = true, pistenbully800winch = true,
+}
+local function isPB(root)
+    if not root then return false end
+    local name = tostring(root.contentName or vehicleName(root) or ""):lower():gsub("[^%w]", ""):gsub("^wrs", "")
+    return PB_NAMES[name] == true
+end
+local function getTiller(controls)
     local root = localVehicle()
     if not valid(root) or not TillerComponent then return nil end
+    local pb = controls and isPB(root)
+    if pb then
+        local direct = root:getComponentOfType(TillerComponent)
+        if direct then return direct, root end
+    end
     for _, v in ipairs(g_vehicleManager:getRegisteredVehicles()) do
         if valid(v) and v ~= root and v:getParentVehicle() == root then
             local c = v:getComponentOfType(TillerComponent)
             if c then
+                if pb then return c, root end
                 if isPrinothName(modelOf(c)) or isPrinothName(vehicleName(root)) then return c end
                 return nil
             end
@@ -159,10 +187,14 @@ end
 -- ---------- Calculs du décalage ----------
 
 -- Angle (unités de setAxisTarget) à imposer à la charnière, ou 0.
+-- Géométrie estimée des PistenBully, gardée par fraise : elle ne touche pas la calibration des Prinoth.
+local function calibration(c)
+    return (S[c] and S[c].pbGeometry) or CAL[modelOf(c)]
+end
 local function shiftYaw(c)
     local st = S[c]
     if not st or not isLockedDown(c) then return 0 end
-    local cal = CAL[modelOf(c)]
+    local cal = calibration(c)
     if not cal or math.abs(st.offset) < 0.001 then return 0 end
     if tostring(modelOf(c)):lower():find("husky", 1, true) then return 0 end
     local s = clamp(st.offset / cal.arm, -0.5, 0.5)
@@ -175,7 +207,7 @@ local function counterVec(c)
     if not st or c.requestedYaw ~= ETillerYawMode.center then return nil end
     local out = { 0, 0, 0 }
     local any = false
-    local cal = CAL[modelOf(c)]
+    local cal = calibration(c)
     if cal then
         -- Consigne suivie progressivement (st.ffYaw) + correction mesurée du lacet.
         local v = AXES[cal.counterAxis]
@@ -198,7 +230,7 @@ end
 local function updateRoll(c, dt)
     local st = S[c]
     if not st then return end
-    local cal = CAL[modelOf(c)]
+    local cal = calibration(c)
     local active = cal and cal.rollGain and isLockedDown(c) and math.abs(shiftYaw(c)) > 0.01
     if not active then
         -- Centrée : mémorise le roulis de référence, relâche la correction.
@@ -293,7 +325,7 @@ TillerComponent.isYawCentered = function(self, transform)
     if yaw == 0 or not transform or not transform.rotation then
         return orig.isYawCentered(self, transform)
     end
-    local cal = CAL[modelOf(self)]
+    local cal = calibration(self)
     local per = (cal and cal.hingeXPerDeg) or 1
     local expected = yaw * per
     return math.abs(transform.rotation.x - expected) <= 0.5
@@ -495,7 +527,8 @@ end
 
 -- ---------- Treuil : longueur de câble, force et réglage de la force ----------
 -- RopeWinchComponent applique lerp(_forceMin, _forceMax, _forceLerp) newtons
--- (46 kN max par défaut) ; on met le maximum à l'échelle pour le treuil concerné.
+-- (1,2 à 46 kN par défaut) ; on met les deux bornes à l'échelle pour le treuil
+-- concerné : la force est proportionnelle au réglage et 0 % donne vraiment 0.
 
 local W = setmetatable({}, { __mode = "k" })
 local WINCH_STEP = 0.1
@@ -514,12 +547,32 @@ local function findOnVehicle(root, cls)
     return nil
 end
 
-local function getWinch()
+-- PistenBully avec treuil (600 W, 800 W)
+local function pbWinchModel(root)
+    if not isPB(root) then return false end
+    local n = tostring(root.contentName or vehicleName(root) or ""):lower():gsub("[^%w]", "")
+    return n:match("w$") ~= nil or n:match("winch$") ~= nil
+end
+
+-- Treuil de la machine conduite. Sans « controls », réservé aux Prinoth (écran de bord, panneau).
+local function getWinch(controls)
     if not RopeWinchComponent then return nil end
     local root = localVehicle()
     local w = findOnVehicle(root, RopeWinchComponent)
-    if w and (isPrinothName(modelOf(w)) or isPrinothName(vehicleName(root))) then return w end
-    return nil
+    if not w then return nil end
+    if isPB(root) then
+        if controls and pbWinchModel(root) then return w, true end
+        return nil
+    end
+    if isPrinothName(modelOf(w)) or isPrinothName(vehicleName(root)) then return w end
+end
+
+-- Force réglée du treuil d'une PistenBully (lecture seule, pour Main Dashboard Display)
+local function pbWinchSetting(root, component)
+    if not component or root ~= localVehicle() or not pbWinchModel(root) then return nil end
+    if findOnVehicle(root, RopeWinchComponent) ~= component then return nil end
+    local e = W[component]
+    return (e and e.factor) or 1
 end
 
 local origApplyForce = RopeWinchComponent and RopeWinchComponent._applyForce
@@ -528,11 +581,13 @@ if origApplyForce then
         local w = W[self]
         local f = w and w.factor or 1
         if f == 1 then return origApplyForce(self) end
-        local base = self._forceMax
-        self._forceMax = (base or 46000) * f
-        local ok, err = pcall(origApplyForce, self)
-        self._forceMax = base
-        if not ok then error(err) end
+        local low, base = self._forceMin, self._forceMax
+        if type(base) ~= "number" or type(low) ~= "number" then return origApplyForce(self) end
+        self._forceMin, self._forceMax = low * f, base * f
+        local ok, result = pcall(origApplyForce, self)
+        self._forceMin, self._forceMax = low, base
+        if not ok then error(result) end
+        return result
     end
 end
 
@@ -544,19 +599,24 @@ local function winchInfo(w)
         local ok, l = pcall(RopeWinch.getRopeLength, w._ropeWinchId)
         if ok then len = l end
     end
-    local fmin = math.max(w._forceMin or 1200, 1)
-    local fmax = math.max((w._forceMax or 46000) * winchFactor(w), 1)
-    local force = fmin + (fmax - fmin) * (w._forceLerp or 0)
-    return len, force
+    return len
 end
 
 local function changeWinch(delta)
-    local w = getWinch()
+    local w = getWinch(true)
     if not w then return nil end
     local e = W[w] or {}
     W[w] = e
+    local previous = e.factor
     e.factor = clamp(math.floor(((e.factor or 1) + delta) * 10 + 0.5) / 10, WINCH_MIN, WINCH_MAX)
-    if w._ropeWinchId then pcall(w._applyForce, w) end
+    if w._ropeWinchId then
+        local ok, err = pcall(w._applyForce, w)
+        if not ok then
+            e.factor = previous
+            log("ERREUR force du treuil : " .. tostring(err))
+            return nil
+        end
+    end
     return string.format("Force du treuil : %d %%", math.floor(e.factor * 100 + 0.5))
 end
 
@@ -704,10 +764,10 @@ if SlopeTractionComponent then
             local maxDeg, nwf = self._maxSlopeDeg, self._noWinchSlopeFactor
             if not f or f >= 1 or not maxDeg or not nwf then return orig(self, ...) end
             self._maxSlopeDeg = maxDeg * (nwf + (1 - nwf) * f)
-            local res = { pcall(orig, self, ...) }
+            local res = packResults(pcall(orig, self, ...))
             self._maxSlopeDeg = maxDeg
             if not res[1] then error(res[2]) end
-            return unpack(res, 2)
+            return unpackResults(res, 2, res.n)
         end
     end
     for _, name in ipairs({ "_evaluateSlopeLimits", "_computeSlopeMaxSpeedScale" }) do
@@ -760,9 +820,19 @@ local function pollKeys()
     local msg
     if pressed[9] then msg = changeWinch(WINCH_STEP)
     elseif pressed[10] then msg = changeWinch(-WINCH_STEP) end
-    local c = getTiller()
-    if c and not msg then
+    if msg or not (pressed[1] or pressed[2] or pressed[3] or pressed[4] or pressed[5] or pressed[6] or pressed[7] or pressed[8]) then
+        return
+    end
+    local c, pbRoot = getTiller(true)
+    if c then
         local st = state(c)
+        if pbRoot and not st.pbGeometry and (pressed[1] or pressed[2] or pressed[3]) then
+            -- PistenBully : géométrie estimée. La longueur du bras de contact au sol n'est
+            -- qu'une approximation du bras de la charnière (entre 1 et 2,5 m).
+            local arm = tonumber(c._groundContactArmLengthM)
+            st.pbGeometry = { arm = arm and clamp(arm, 1.0, 2.5) or 1.35,
+                yawSign = -1, counterAxis = "z", counterSign = -1, rollGain = -1 }
+        end
         if pressed[2] then msg = setOffset(c, 0)
         elseif pressed[1] then msg = setOffset(c, st.offset - STEP_M)
         elseif pressed[3] then msg = setOffset(c, st.offset + STEP_M)
@@ -778,10 +848,12 @@ end
 local origHints = TillerComponent.addFlapInputHints
 TillerComponent.addFlapInputHints = function(self)
     origHints(self)
-    if not isPrinothName(modelOf(self)) then return end
     if not keysRegistered or not g_GUI or self.requestedLift ~= ETillerLiftMode.down then return end
     local root = localVehicle()
-    if not root or rawget(self, "parentVehicle") ~= root then return end
+    if not root then return end
+    if isPB(root) then
+        if getTiller(true) ~= self then return end
+    elseif not isPrinothName(modelOf(self)) or rawget(self, "parentVehicle") ~= root then return end
     local st = S[self]
     pcall(function()
         -- Les valeurs sont dans le panneau : l'aide ne montre que les touches.
@@ -799,6 +871,39 @@ end
 -- WRS_BladeHUD affiche une grille de petits widgets (icône + valeur). On y ajoute
 -- une ligne pour la fraise (profondeur, gavage, rotation) et une pour le treuil.
 
+-- Chemins essayés pour lire un PNG du mod, dans cet ordre ; on garde celui qui marche.
+-- Selon les installations, le jeu n'accepte que le chemin avec ou sans barre finale.
+local PATHS = {
+    function(f) return "Mods/PrinothExtendedControls/" .. f .. ".png/" end,
+    function(f) return "Mods/PrinothExtendedControls/" .. f .. ".png" end,
+    function(f) return (("Mods\\PrinothExtendedControls\\" .. f .. ".png"):gsub("/", "\\")) end,
+}
+local pathIndex = 1
+
+local function tryPath(i, file)
+    local ok, tex = pcall(Texture2D.loadFromFile, PATHS[i](file))
+    if ok then return tex end
+    return nil, tex
+end
+
+local loadFailLogged = false
+local function loadFile(file)
+    local tex, err = tryPath(pathIndex, file)
+    if tex then return tex end
+    for i = 1, #PATHS do
+        if i ~= pathIndex then
+            tex = tryPath(i, file)
+            if tex then pathIndex = i; return tex end
+        end
+    end
+    if not loadFailLogged then
+        loadFailLogged = true
+        log("Images du dossier icons introuvables (" .. #PATHS .. " chemins essayés, ex. "
+            .. PATHS[1](file) .. ")" .. (err and (" : " .. tostring(err)) or ""))
+    end
+    return nil
+end
+
 -- Textures du mod, gardées en cache et rechargées si le moteur les a libérées.
 local TEX = {}
 local function loadTex(file)
@@ -808,10 +913,8 @@ local function loadTex(file)
         if ok and not v then t = nil end
     end
     if t == nil then
-        local ok, tex = pcall(Texture2D.loadFromFile, "Mods/PrinothExtendedControls/" .. file .. ".png/")
-        t = (ok and tex ~= nil) and tex or false
+        t = loadFile(file) or false
         TEX[file] = t
-        if not t then log("Image " .. file .. " non chargée") end
     end
     return t or nil
 end
@@ -848,7 +951,6 @@ local function pickIcons()
     local function custom(file, fallback)
         local icon = { file = "icons/" .. file }
         if loadTex(icon.file) then return icon end
-        log("Icône " .. file .. " non chargée, icône du jeu utilisée")
         return fallback
     end
     -- Les autres cases utilisent les jauges (icons/jauges) ; seules les deux icônes
@@ -1293,8 +1395,7 @@ if WRS_BladeHUD then
 end
 
 local function addWinchHints()
-    if not keysRegistered or not g_GUI or not getWinch() then return end
-    local w = getWinch()
+    if not keysRegistered or not g_GUI or not getWinch(true) then return end
     g_GUI:addInputHint({ KEYS[9].name, KEYS[10].name }, tr("winch"))
 end
 
@@ -1312,7 +1413,7 @@ function listener:update(dt)
     -- n'est pas l'outil sélectionné ; on réapplique l'os d'attache d'ici aussi.
     if g_isHost then
         pcall(function()
-            local c = getTiller()
+            local c = getTiller(true)
             if c and S[c] then
                 pumpSocket(c, dt or 0)
                 refreshSocket(c)
@@ -1351,8 +1452,7 @@ end
 
 -- Valeurs de la fraise pour l'écran de bord (Dashboard.lua), nil sans fraise.
 -- Mêmes valeurs que les jauges du panneau des outils.
-function PEC_getTillerDash()
-    local c = getTiller()
+local function dashboardTillerValues(c)
     if not c then return nil end
     local st = S[c]
     local function cap(t) return (t:gsub("^%l", string.upper)) end
@@ -1362,6 +1462,7 @@ function PEC_getTillerDash()
         gav = clamp((st and st.depthDelta or 0) / DEPTH_MAX_M, 0, 1), gavText = depthText(st),
         chamber = 0.5, chamberText = "50 %",
     }
+    r.lowered = ETillerLiftMode ~= nil and c.requestedLift == ETillerLiftMode.down
     -- ailerons de la fraise (baissés = true), gauche et droite indépendants
     pcall(function()
         r.flapLeft = c:isFlapDown(TillerComponent.FLAP_LEFT_MAPPING) == true
@@ -1380,6 +1481,54 @@ function PEC_getTillerDash()
     end
     return r
 end
+
+function PEC_getTillerDash()
+    return dashboardTillerValues(getTiller())
+end
+
+-- ---------- Lecture pour le mod « Main Dashboard Display » (PistenBully) ----------
+-- Fonctions en lecture seule : elles ne créent aucun état et ne changent aucun réglage.
+local function pbReadTiller(root, c)
+    if not root or not c or root ~= localVehicle() then return nil end
+    if not isPB(root) then return nil end
+    local associated = root:getComponentOfType(TillerComponent) == c
+    for _, v in ipairs(g_vehicleManager:getRegisteredVehicles()) do
+        if valid(v) and (v == root or v:getParentVehicle() == root) and v:getComponentOfType(TillerComponent) == c then
+            associated = true
+            break
+        end
+    end
+    if not associated then return nil end
+    local r = dashboardTillerValues(c)
+    if not r then return nil end
+    r.component = c
+    r.contactDepthM = c._contactDepthM
+    r.groundContact = c.hasGroundContact
+    r.yawMode = c.requestedYaw
+    r.targetDepthM = c.settings and c.settings.groundContactTargetDepthM
+    -- Fraise jamais réglée avec le mod : on préfère les valeurs réelles du jeu aux valeurs neutres.
+    local st = S[c]
+    local f = c._rotatingBoneSpeedFactor
+    if not (st and st.rotFactor) and type(f) == "number" and f >= 0 and f <= 1 then r.rot = f end
+    local settings = c.settings or {}
+    -- La profondeur reste celle du réglage (50 % d'origine) : la mesure brute du jeu
+    -- varie sans cesse et se lisait comme un réglage qui bouge tout seul.
+    if not (st and st.pbGeometry) and (c.slopeContourPct or settings.slopeContourPct) then r.art = nil end
+    if c.snowFlapPct or settings.snowFlapPct then r.chamber = nil end
+    local pressure = c.pressurePct or settings.pressurePct
+    if not (st and st.depthDelta) and type(pressure) == "number" then r.gav = nil end
+    return r
+end
+local function exposePBRead()
+    if Console then
+        Console._pb_pec_tiller_v1 = pbReadTiller
+        Console._pb_pec_winch_v1 = pbWinchSetting
+    end
+    if type(RopeWinchComponent) == "table" then RopeWinchComponent.pbReadWinchV1 = pbWinchSetting end
+    if TillerComponent then TillerComponent.pbReadDashboardV1 = pbReadTiller end
+end
+exposePBRead()
+EventManager.addModListener({ onStartGame = exposePBRead, firstUpdate = exposePBRead, onBeginSession = exposePBRead })
 
 -- Valeurs du treuil pour l'écran de bord (Dashboard.lua), nil sans treuil.
 function PEC_getWinchDash()
@@ -1400,12 +1549,12 @@ function PEC_getWinchDash()
 end
 
 EventManager.addModListener(listener)
--- ---------- Sons des Prinoth ----------
+-- ---------- Sons des Prinoth et des PistenBully ----------
 -- Le volume se règle avec les curseurs du menu Paramètres > Audio (100 % = volume d'origine
--- du jeu). Les valeurs ci-dessous sont des rapports à l'intérieur de chaque curseur
--- (1 = suit le curseur tel quel) : par exemple idleHigh = 0.5 rend le haut régime deux fois
--- plus discret que le reste du moteur. Seules les Prinoth sont concernées (nom de la
--- machine : bison, leitwolf, husky, prinoth).
+-- du jeu), trois pour les Prinoth et trois pour les Kässbohrer PistenBully. Les valeurs
+-- ci-dessous sont des rapports à l'intérieur de chaque curseur (1 = suit le curseur tel
+-- quel) : par exemple idleHigh = 0.5 rend le haut régime deux fois plus discret que le reste
+-- du moteur. Les autres machines ne sont pas concernées.
 -- Moteur : trois groupes de couches, chacune entre minVolume et maxVolume :
 --   idle     : ralenti (0,2 -> 0,5), joue tout le temps, sa hauteur monte avec le régime
 --   idleHigh : 2e couche du ralenti, ajoutée à haut régime (1400 -> 1800 tr/min)
@@ -1417,16 +1566,29 @@ EventManager.addModListener(listener)
 -- horn    : klaxon (commande « klaxon » du jeu)
 local SOUND = { idle = 1.0, idleHigh = 1.0, load = 1.0, run = 1.0, boost = 1.0, tracks = 1.0, beep = 1.0, beepFwd = 1.0, horn = 1.0 }
 -- Position par défaut des curseurs (en %) : moteur, chenilles, bips et klaxon.
-local SOUND_DEFAULT = { engine = 400, tracks = 200, signals = 400 }
+local SOUND_DEFAULT = {
+    prinoth = { engine = 400, tracks = 200, signals = 400 },
+    pb = { engine = 100, tracks = 100, signals = 100 },
+}
 
--- Curseurs du menu Paramètres > Audio (100 % = volume d'origine du jeu)
-local VOL = { engine = SOUND_DEFAULT.engine / 100, tracks = SOUND_DEFAULT.tracks / 100, signals = SOUND_DEFAULT.signals / 100 }
-local function gainOf(key)
-    local base = SOUND[key] or 1
-    if key == "tracks" then return base * VOL.tracks end
-    if key == "beep" or key == "beepFwd" or key == "horn" then return base * VOL.signals end
+-- Curseurs du menu Paramètres > Audio (100 % = volume d'origine du jeu), par famille de machines
+local VOL = {}
+for fam, def in pairs(SOUND_DEFAULT) do
+    VOL[fam] = { engine = def.engine / 100, tracks = def.tracks / 100, signals = def.signals / 100 }
+end
+local function gainOf(key, fam)
+    local base, v = SOUND[key] or 1, VOL[fam] or VOL.prinoth
+    if key == "tracks" then return base * v.tracks end
+    if key == "beep" or key == "beepFwd" or key == "horn" then return base * v.signals end
     if key == "boost" then return base end
-    return base * VOL.engine   -- idle, idleHigh, load, run
+    return base * v.engine   -- idle, idleHigh, load, run
+end
+
+-- Famille d'une machine pour le son : « prinoth », « pb » (Kässbohrer PistenBully) ou nil
+local function soundFamily(vehicle)
+    if isPrinothName(vehicleName(vehicle)) then return "prinoth" end
+    if isPB(vehicle) then return "pb" end
+    return nil
 end
 
 local function scaleLayers(layers, gain, highGain)
@@ -1448,7 +1610,6 @@ local function volumeFn()
     return type(AudioComponent.setVolumeMultiplier) == "function" and AudioComponent.setVolumeMultiplier or nil
 end
 
-local function packResults(...) return { n = select("#", ...), ... } end
 
 -- Les nouveaux volumes ne s'appliquent qu'au redémarrage du son du moteur. On note les
 -- composants audio relancés depuis le réglage (LIVE) et ceux que le jeu a coupés (OFF).
@@ -1492,14 +1653,21 @@ local function stepEngineRestarts(dt)
         end
     end
 end
--- ac = composant VehicleAudioComponent d'une machine (instance)
-local function applyPrinothSound(ac)
+-- ac = composant VehicleAudioComponent d'une machine (instance), fam = famille de la machine
+local function applySound(ac, fam)
     if type(ac) ~= "table" then return end
-    scaleLayers(rawget(ac, "motorSoundIdle"), gainOf("idle"), gainOf("idleHigh"))
-    scaleLayers(rawget(ac, "motorSoundLoad"), gainOf("load"))
-    scaleLayers(rawget(ac, "motorSoundRun"), gainOf("run"))
+    -- Tout à 100 % sur une machine jamais modifiée : rien à faire (pas de relance du son).
+    local changed = SOUND.boost ~= 1
+    for _, k in ipairs({ "idle", "idleHigh", "load", "run", "tracks" }) do
+        if gainOf(k, fam) ~= 1 then changed = true end
+    end
+    if not changed and not rawget(ac, "_pecTouched") then return end
+    rawset(ac, "_pecTouched", true)
+    scaleLayers(rawget(ac, "motorSoundIdle"), gainOf("idle", fam), gainOf("idleHigh", fam))
+    scaleLayers(rawget(ac, "motorSoundLoad"), gainOf("load", fam))
+    scaleLayers(rawget(ac, "motorSoundRun"), gainOf("run", fam))
     local surface = rawget(ac, "surfaceSound")
-    scaleLayers(type(surface) == "table" and rawget(surface, "layers"), gainOf("tracks"))
+    scaleLayers(type(surface) == "table" and rawget(surface, "layers"), gainOf("tracks", fam))
     local fn, ids, okIds = volumeFn(), {}, 0
     for _, group in ipairs({ "motorSoundIdle", "motorSoundLoad", "motorSoundRun" }) do
         local layers = rawget(ac, group)
@@ -1543,9 +1711,10 @@ if VehicleAudioComponent and type(VehicleAudioComponent.onBodyCreated) == "funct
                     end)
                 end
                 pcall(function()
-                    if isPrinothName(vehicleName(self.vehicle)) then applyPrinothSound(self) end
+                    local fam = soundFamily(self.vehicle)
+                    if fam then applySound(self, fam) end
                 end)
-                return (unpack or table.unpack)(r, 1, r.n)
+                return unpackResults(r, 1, r.n)
             end
         end
     end
@@ -1562,10 +1731,11 @@ if VehicleAudioComponent and type(VehicleAudioComponent._updateReverseBeep) == "
         local before = rawget(self, "reverseBeepComponent")
         local r = packResults(origBeep(self, ...))
         local after = rawget(self, "reverseBeepComponent")
-        if after ~= nil and after ~= before and gainOf("beep") ~= 1 then
+        if after ~= nil and after ~= before then
             pcall(function()
-                if not isPrinothName(vehicleName(self.vehicle)) then return end
-                local okV = pcall(AudioComponent.setVolumeMultiplier, after, gainOf("beep"))
+                local fam = soundFamily(self.vehicle)
+                if not fam or gainOf("beep", fam) == 1 then return end
+                local okV = pcall(AudioComponent.setVolumeMultiplier, after, gainOf("beep", fam))
                 local okP = pcall(AudioComponent.play, after)
                 if not (okV and okP) and not beepErr then
                     beepErr = true
@@ -1573,7 +1743,7 @@ if VehicleAudioComponent and type(VehicleAudioComponent._updateReverseBeep) == "
                 end
             end)
         end
-        return (unpack or table.unpack)(r, 1, r.n)
+        return unpackResults(r, 1, r.n)
     end
 end
 
@@ -1586,8 +1756,9 @@ if VehicleAudioComponent and type(VehicleAudioComponent.onHonkPressed) == "funct
         local id = rawget(self, "honkAudioComponent")
         if id ~= nil then
             pcall(function()
-                if not isPrinothName(vehicleName(self.vehicle)) then return end
-                local ok = pcall(AudioComponent.setVolumeMultiplier, id, gainOf("horn"))
+                local fam = soundFamily(self.vehicle)
+                if not fam then return end
+                local ok = pcall(AudioComponent.setVolumeMultiplier, id, gainOf("horn", fam))
                 if not ok and not hornErr then
                     hornErr = true
                     log("ERREUR volume du klaxon")
@@ -1607,10 +1778,11 @@ if VehicleAudioComponent and type(VehicleAudioComponent.onSirenStart) == "functi
         local before = rawget(self, "sirenComponent")
         local r = packResults(origSiren(self, ...))
         local after = rawget(self, "sirenComponent")
-        if after ~= nil and after ~= before and gainOf("beepFwd") ~= 1 then
+        if after ~= nil and after ~= before then
             pcall(function()
-                if not isPrinothName(vehicleName(self.vehicle)) then return end
-                local okV = pcall(AudioComponent.setVolumeMultiplier, after, gainOf("beepFwd"))
+                local fam = soundFamily(self.vehicle)
+                if not fam or gainOf("beepFwd", fam) == 1 then return end
+                local okV = pcall(AudioComponent.setVolumeMultiplier, after, gainOf("beepFwd", fam))
                 local okP = pcall(AudioComponent.play, after)
                 if not (okV and okP) and not sirenErr then
                     sirenErr = true
@@ -1618,7 +1790,7 @@ if VehicleAudioComponent and type(VehicleAudioComponent.onSirenStart) == "functi
                 end
             end)
         end
-        return (unpack or table.unpack)(r, 1, r.n)
+        return unpackResults(r, 1, r.n)
     end
 end
 
@@ -1631,10 +1803,10 @@ local function trackSound(dt)
     soundT = 0
     local root = localVehicle()
     if not valid(root) then return end
-    local name = vehicleName(root)
-    if not isPrinothName(name) or not VehicleAudioComponent then return end
+    local fam = soundFamily(root)
+    if not fam or not VehicleAudioComponent then return end
     local ac = root:getComponentOfType(VehicleAudioComponent)
-    if ac then applyPrinothSound(ac) end
+    if ac then applySound(ac, fam) end
 end
 P.trackSound = trackSound
 
@@ -1642,17 +1814,20 @@ P.trackSound = trackSound
 -- Le jeu laisse ajouter des réglages (g_settingsManager:addSlider), enregistrés dans
 -- settings.lua avec les siens. On les place dans le groupe des volumes du jeu.
 local SLIDERS = {
-    { name = "pecSoundEngine", key = "engine", title = "sndEngine", desc = "sndEngineDesc" },
-    { name = "pecSoundTracks", key = "tracks", title = "sndTracks", desc = "sndTracksDesc" },
-    { name = "pecSoundSignals", key = "signals", title = "sndSignals", desc = "sndSignalsDesc" },
+    { name = "pecSoundEngine", fam = "prinoth", key = "engine", title = "sndEngine", desc = "sndEngineDesc" },
+    { name = "pecSoundTracks", fam = "prinoth", key = "tracks", title = "sndTracks", desc = "sndTracksDesc" },
+    { name = "pecSoundSignals", fam = "prinoth", key = "signals", title = "sndSignals", desc = "sndSignalsDesc" },
+    { name = "pecSoundEnginePB", fam = "pb", key = "engine", title = "sndEnginePB", desc = "sndEnginePBDesc" },
+    { name = "pecSoundTracksPB", fam = "pb", key = "tracks", title = "sndTracksPB", desc = "sndTracksPBDesc" },
+    { name = "pecSoundSignalsPB", fam = "pb", key = "signals", title = "sndSignalsPB", desc = "sndSignalsPBDesc" },
 }
 local SLIDER_BY_NAME = {}
 for _, s in ipairs(SLIDERS) do SLIDER_BY_NAME[s.name] = s end
 
-local function setVolume(key, percent)
+local function setVolume(fam, key, percent)
     local v = (tonumber(percent) or 100) / 100
-    if VOL[key] == v then return end
-    VOL[key] = v
+    if VOL[fam][key] == v then return end
+    VOL[fam][key] = v
     -- nouveaux volumes : chaque machine sera relancée (une fois) quand on la conduit
     for id in pairs(SOUND_LIVE) do SOUND_LIVE[id] = nil end
     soundT = 1
@@ -1667,14 +1842,14 @@ local function registerSliders(smArg)
         if not sm.allSettings[s.name] then
             pcall(sm.addSlider, sm, "audio", s.name, {
                 type = "slider", group = "Soundtracks", min = 0, max = 600, stepSize = 10,
-                format = "%d %%", default = SOUND_DEFAULT[s.key],
-                set = function(value) setVolume(s.key, value) end,
+                format = "%d %%", default = SOUND_DEFAULT[s.fam][s.key],
+                set = function(value) setVolume(s.fam, s.key, value) end,
             })
         end
         local setting = sm.allSettings[s.name]
         if setting then
-            if setting.currentValue == nil then setting.currentValue = setting.default or SOUND_DEFAULT[s.key] end
-            setVolume(s.key, setting.currentValue)
+            if setting.currentValue == nil then setting.currentValue = setting.default or SOUND_DEFAULT[s.fam][s.key] end
+            setVolume(s.fam, s.key, setting.currentValue)
         end
     end
     slidersDone = true

@@ -360,16 +360,63 @@ local function drawTachIcons(parked, neutral)
     flush(buf, x0, y0)
 end
 
+-- ---------- Outils en vert : lame (niveau automatique actif, autre mod) et fraise baissée ----------
+-- Teinte verte qui garde le modelé de l'image et laisse le fond sombre intact.
+local function tintImplement(buf, x0, y0, kind)
+    for j, row in ipairs(buf) do
+        for i, c in ipairs(row) do
+            local x, y = x0 + i - 1, y0 + j - 1
+            local inside
+            if kind == "blade" then
+                inside = (x >= 271 and x <= 306 and y >= 237 and y <= 270)
+                    or (x >= 316 and x <= 455 and y >= 327 and y <= 361)
+            else
+                inside = (x >= 472 and x <= 502 and y >= 245 and y <= 270)
+                    or (x >= 305 and x <= 468 and y >= 575 and y <= 609)
+            end
+            if inside then
+                local l = (c[1] + c[2] + c[3]) / 3
+                local a = clamp01((l - 75) / 55)
+                c[1], c[2], c[3] = mix(c[1], c[2], c[3], { l * 0.30, math.min(255, l * 1.24), l * 0.35 }, a)
+            end
+        end
+    end
+end
+local function drawImplementBox(x0, y0, x1, y1, kind, active)
+    local buf = bgBuffer(x0, y0, x1 - x0 + 1, y1 - y0 + 1)
+    if active then tintImplement(buf, x0, y0, kind) end
+    flush(buf, x0, y0)
+end
+local function drawBladeStatus(active)
+    drawImplementBox(271, 237, 306, 270, "blade", active)
+    drawImplementBox(316, 327, 455, 361, "blade", active)
+end
+-- Fraise baissée : petite icône et fraise de la vue de dessus. Les ailerons et les feux de
+-- travail 3, posés sur la même zone, sont redessinés par-dessus avec la même teinte.
+local function drawTillerStatus(active)
+    drawImplementBox(472, 245, 502, 270, "tiller", active)
+    drawImplementBox(305, 575, 468, 609, "tiller", active)
+end
+
 -- ---------- Ailerons de la fraise (vue de dessus) : verts quand ils sont baissés ----------
 local ARROW_RGB = { 168, 216, 44 }
 local FLAP_BOX = {
     left = { x0 = 262, y0 = 566, x1 = 320, y1 = 600, tab = "leftTab", arrow = "leftArrow", down = "leftDown" },
     right = { x0 = 452, y0 = 566, x1 = 510, y1 = 600, tab = "rightTab", arrow = "rightArrow", down = "rightDown" },
 }
-local function drawFlap(side, down)
+local function drawFlap(side, down, tillerDown)
     local b = FLAP_BOX[side]
     local buf = bgBuffer(b.x0, b.y0, b.x1 - b.x0 + 1, b.y1 - b.y0 + 1)
+    if tillerDown then tintImplement(buf, b.x0, b.y0, "tiller") end
     local function cell(x, y) return buf[y - b.y0 + 1] and buf[y - b.y0 + 1][x - b.x0 + 1] end
+    if tillerDown and not down then
+        -- aileron relevé : il garde son gris d'origine, seule la fraise passe en vert
+        local tab = D.flaps[b.tab]
+        for k = 1, #tab, 4 do
+            local c = cell(tab[k], tab[k + 1])
+            if c then c[1], c[2], c[3] = bg(tab[k], tab[k + 1]) end
+        end
+    end
     if down then
         -- aileron levé de l'image retiré (fond à sa place), puis aileron déplié en vert
         local tab = D.flaps[b.tab]
@@ -440,10 +487,11 @@ end
 
 -- phares de travail 3 : feux isolés plus bas sur la machine (une petite zone par feu)
 local LAMPS_WORK3 = { { 367.2, 473.3 }, { 406.9, 473.1 }, { 387.2, 526.6 }, { 353.1, 594.7 }, { 420.6, 594.4 } }
-local function drawWork3(on)
+local function drawWork3(on, tillerDown)
     for _, l in ipairs(LAMPS_WORK3) do
         local x0, y0 = math.floor(l[1]) - 10, math.floor(l[2]) - 10
         local buf = bgBuffer(x0, y0, 21, 21)
+        if tillerDown then tintImplement(buf, x0, y0, "tiller") end
         if on then spriteInto(buf, x0, y0, D.sprites.glow, l[1], l[2]) end
         flush(buf, x0, y0)
     end
@@ -674,12 +722,28 @@ local function topBuffer(b) return bgBuffer(b.x0, b.y0, b.x1 - b.x0 + 1, b.y1 - 
 local function environment()
     local env
     pcall(function() env = g_scenario and g_scenario.environment end)
-    if env == nil then env = rawget(_G, "g_environment") end
+    if env == nil then pcall(function() env = g_environment end) end
     return env
 end
 
 -- température affichée par le jeu pour la situation météo en cours (°C)
 local function currentTemperature()
+    -- Mod de température (facultatif) : température locale selon l'altitude, comme dans son HUD.
+    if Console and type(Console.temperature) == "function" then
+        local ok, text = pcall(Console.temperature)
+        if ok and type(text) == "string" then
+            local n = text:match("At your position %b():%s*([%+%-]?[%d%.,]+)")
+            if n then
+                local v = tonumber((n:gsub(",", ".")))
+                if v then return v end
+            end
+        end
+    end
+    local tm = TemperatureMod
+    if type(tm) == "table" and type(tm.getTemperatureC) == "function" then
+        local ok, v = pcall(tm.getTemperatureC)
+        if ok and tonumber(v) then return tonumber(v) end
+    end
     local env = environment()
     if not env then return nil end
     local t
@@ -751,8 +815,8 @@ end
 local function drawTemperature(t, dec)
     local b = TOPBAR.temp
     local buf = topBuffer(b)
-    if t then
-        local n = (string.format("%.1f", t):gsub("%.", dec or ","))
+    do
+        local n = t and (string.format("%.1f", t):gsub("%.", dec or ",")) or "--"
         local wn = glyphsInto(buf, b.x0, b.y0, D.topNum, n)
         local wu = glyphsInto(buf, b.x0, b.y0, D.topUnit, " °C")
         glyphsInto(buf, b.x0, b.y0, D.topNum, n, b.right - wn - wu, b.cy)
@@ -819,6 +883,19 @@ local function inclinometer(root)
     return pitch, roll
 end
 
+-- Niveau automatique de lame (mod facultatif « bladelevel ») : actif d'après son état texte.
+local function autoBladeActive()
+    if not Console or type(Console.bladelevel) ~= "function" then return false end
+    local ok, status = pcall(Console.bladelevel)
+    if not ok or type(status) ~= "string" then return false end
+    local text = status:lower()
+    if text:find("is off", 1, true) or text:find("stopped", 1, true)
+        or text:find("requires", 1, true) or text:find("disabled", 1, true)
+        or text:find("inactive", 1, true) or text:find("not active", 1, true) then return false end
+    return text:find("target %d+ cm") ~= nil or text:find("is on", 1, true) ~= nil
+        or text:find("enabled", 1, true) ~= nil or text:find("is active", 1, true) ~= nil
+end
+
 local function redraw(force)
     local sig = S.rec.sig
     local function ring(key, on, f, ccw, sprite)
@@ -859,10 +936,18 @@ local function redraw(force)
     txt("gav", true, t.gavText)
     txt("art", true, t.artText)
     txt("chamber", true, t.chamberText)
+    local tillerDown = t.lowered == true
+    local tillerChanged = force or sig.tillerDown ~= tillerDown
+    if tillerChanged then sig.tillerDown = tillerDown; drawTillerStatus(tillerDown) end
+    if force or not S.bladePoll or S.bladePoll >= 0.5 then
+        S.cachedBlade = autoBladeActive(); S.bladePoll = 0
+    end
+    local bladeOn = S.cachedBlade == true
+    if force or sig.bladeOn ~= bladeOn then sig.bladeOn = bladeOn; drawBladeStatus(bladeOn) end
     for _, side in ipairs({ "left", "right" }) do
         local down = (side == "left" and t.flapLeft or side == "right" and t.flapRight) == true
         local key = "flap_" .. side
-        if force or sig[key] ~= down then sig[key] = down; drawFlap(side, down) end
+        if tillerChanged or sig[key] ~= down then sig[key] = down; drawFlap(side, down, tillerDown) end
     end
     -- gyrophares
     local on = false
@@ -896,7 +981,7 @@ local function redraw(force)
     if force or sig.work ~= work then sig.work = work; drawIcon(HBICON, D.sprites.highBeam, work) end
     local mk = tostring(on) .. tostring(lights) .. tostring(work) .. tostring(work2) .. tostring(turnL) .. tostring(turnR)
     if force or sig.mlights ~= mk then sig.mlights = mk; drawMachineLights(on, lights, work, work2, turnL, turnR) end
-    if force or sig.work3 ~= work3 then sig.work3 = work3; drawWork3(work3) end
+    if tillerChanged or sig.work3 ~= work3 then sig.work3 = work3; drawWork3(work3, tillerDown) end
     if force or sig.arrowL ~= turnL then sig.arrowL = turnL; drawTurnArrow("left", turnL) end
     if force or sig.arrowR ~= turnR then sig.arrowR = turnR; drawTurnArrow("right", turnR) end
     -- carburant (même valeur que la jauge du jeu)
@@ -935,7 +1020,10 @@ local function redraw(force)
     if force or sig.incl ~= k then sig.incl = k; drawInclinometer(ir, ip) end
     -- bandeau du haut
     if force then drawStaticIcon(TOPBAR.clock, D.sprites.clock); drawStaticIcon(TOPBAR.user, D.sprites.user) end
-    local temp = currentTemperature()
+    local temp = S.cachedTemp
+    if force or not S.tempPoll or S.tempPoll >= 2 then
+        temp = currentTemperature(); S.cachedTemp = temp; S.tempPoll = 0
+    end
     local tk = temp and string.format("%.1f", temp) or "-"
     if force or sig.temp ~= tk then sig.temp = tk; drawTemperature(temp, m.dec) end
     local dateTxt, timeTxt = currentDateTime()
@@ -993,6 +1081,8 @@ function listener:update(dt)
             end
         elseif S.phase == "live" then
             S.acc = S.acc + dt
+            S.tempPoll = (S.tempPoll or 0) + dt
+            S.bladePoll = (S.bladePoll or 0) + dt
             S.blinkT = (S.blinkT or 0) + dt
             if S.acc >= UPDATE_PERIOD then
                 S.acc = 0
@@ -1035,5 +1125,4 @@ if not D then
     log("ERREUR : DashboardData.lua non chargé")
 else
     EventManager.addModListener(listener)
-    log("chargé (écran de bord)")
 end

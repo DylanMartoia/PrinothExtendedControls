@@ -1,9 +1,23 @@
-# Prinoth Extended Controls (WRS3) — v1.3.0
+# Prinoth Extended Controls (WRS3) — v1.4.0
 
 Réglages supplémentaires pour les dameuses **PRINOTH** (Bison X, Leitwolf, Husky) :
 décalage parallèle de la fraise, profondeur, pression d'appui, vitesse de rotation,
 informations sur le treuil, un **écran de bord dynamique** dans la cabine et une tablette
-**Leica iCON alpine** de mesure de hauteur de neige. Le mod n'agit pas sur les autres dameuses.
+**Leica iCON alpine** de mesure de hauteur de neige. Les touches et le réglage du son
+fonctionnent aussi sur les **Kässbohrer PistenBully** (voir « PistenBully »).
+Le mod n'agit pas sur les autres machines.
+
+## Nouveautés v1.4.0
+- Touches du mod sur les PistenBully 100, 600, 600 W, 800 et 800 W : décalage de la fraise,
+  profondeur, rotation, pression d'appui et force du treuil (versions W).
+- Son des PistenBully réglable avec trois curseurs dans Paramètres > Audio.
+- Écran de bord : température du mod « Temperature » s'il est installé (« -- » si aucune
+  température n'est disponible) ; lame en vert quand le niveau automatique de lame est actif.
+- Compatibilité avec le mod « Auto Blade Leveling ».
+- Compatibilité avec le mod « PistenBully Main Dashboard Display » : il peut afficher les réglages de la
+  fraise et la force du treuil des PistenBully.
+- Correction : les icônes du HUD ne s'affichaient pas chez certains joueurs (icône de lame
+  du jeu à la place).
 
 ## Nouveautés v1.3.0
 - Son des Prinoth retravaillé : moteur plus présent, chenilles, bips et klaxon plus forts
@@ -37,7 +51,7 @@ Pour mettre à jour depuis une version précédente, remplacer tout le dossier.
 | Pavé numérique `*` / `/` | Profondeur : plus profond / moins profond (50 % = réglage d'origine) |
 | I / M | Pression d'appui : plus / moins (0 % = réglage d'origine) |
 | Pavé numérique `.` | Vitesse de rotation : 100 → 75 → 50 → 25 → 0 % |
-| U / J | Force du treuil : +10 % / −10 % (0 à 100 %) |
+| U / J | Force du treuil : +10 % / −10 % (0 à 100 %, proportionnelle : 0 % = aucune force) |
 
 Les touches sont modifiables dans les réglages de touches du jeu (catégorie véhicule),
 où elles apparaissent avec la mention « (mod Prinoth Extended Controls) ».
@@ -78,11 +92,14 @@ et gardés dans la sauvegarde, comme les heures de travail, les tours et la forc
 Les heures moteur avancent quand le moteur tourne, les kilomètres quand la machine roule.
 
 ## Son
-Trois curseurs sont ajoutés dans Paramètres > Audio (100 % = volume d'origine du jeu,
-de 0 à 600 %) ; ils ne concernent que les Prinoth :
-- **Moteur des Prinoth** (400 % par défaut) : ralenti, haut régime, charge et roulage ;
-- **Chenilles des Prinoth** (200 % par défaut) : chenilles et neige ;
-- **Bips et klaxon des Prinoth** (400 % par défaut) : bip de recul, bip de marche avant et klaxon.
+Six curseurs sont ajoutés dans Paramètres > Audio (100 % = volume d'origine du jeu,
+de 0 à 600 %), trois pour les Prinoth et trois pour les PistenBully :
+- **Moteur** (Prinoth 400 %, PistenBully 100 % par défaut) : ralenti, haut régime, charge et roulage ;
+- **Chenilles** (Prinoth 200 %, PistenBully 100 % par défaut) : chenilles et neige ;
+- **Bips et klaxon** (Prinoth 400 %, PistenBully 100 % par défaut) : bip de recul, bip de
+  marche avant et klaxon.
+
+Les autres machines ne sont pas concernées.
 
 Le jeu n'applique un nouveau volume du moteur qu'au redémarrage de son son : quand on monte
 dans une machine moteur allumé (ou qu'on y passe avec Tab), ou après un changement de curseur,
@@ -104,9 +121,32 @@ L'écran de la tablette ne s'allume que si l'on est dans la machine, moteur en m
 Deux antennes GNSS CGA100 (jaune et noire) sont fixées sur le toit, derrière les gyrophares.
 La tablette et les antennes sont décoratives : pas de touches, rien à régler.
 
+## PistenBully
+Sur les Kässbohrer PistenBully 100, 600, 600 W, 800 et 800 W :
+- les touches du mod fonctionnent comme sur les Prinoth : décalage de la fraise (pavé 7 / 8 / 9),
+  profondeur, vitesse de rotation, pression d'appui, et force du treuil (U / J) sur les versions W ;
+- le décalage de la fraise utilise une géométrie estimée (longueur du bras d'après le jeu,
+  entre 1 et 2,5 m) : le résultat est approché ;
+- le son se règle avec ses propres curseurs (voir « Son »).
+
+Le panneau HUD, l'écran de bord et la tablette Leica restent réservés aux Prinoth.
+Le mod « PistenBully Main Dashboard Display » (facultatif) peut afficher les réglages de la fraise et la
+force du treuil des PistenBully : le mod les lui fournit en lecture seule.
+
+## Mods compatibles
+- **[PistenBully Main Dashboard Display](https://discord.com/channels/619085287263305748/1582229467571425331)** (par Redshock) : affichage des réglages
+  des PistenBully (voir ci-dessus).
+- **[Temperature](https://discord.com/channels/619085287263305748/1581073705914859672)** (par Ejč) : s'il est installé, le bandeau du haut de l'écran de bord
+  affiche sa température locale (selon l'altitude) à la place de celle de la météo.
+- **[Auto Blade Leveling](https://discord.com/channels/619085287263305748/1581637240042299392)** (par Redshock) : quand le niveau automatique est actif,
+  la lame apparaît en vert sur l'écran de bord.
+
+Les liens mènent au serveur Discord où ces mods sont publiés.
+
 ## Limites
 - Solo ou hôte uniquement.
 - Les réglages de la fraise ne sont pas sauvegardés.
+- Sur les PistenBully, le décalage de la fraise est approché (géométrie estimée).
 - L'écran de la tablette n'est pas tactile, et les boutons de sa façade ne font rien.
 - Les compteurs d'heures et de kilomètres partent de zéro sur les machines jamais conduites
   avec la v1.2.0.
@@ -119,12 +159,25 @@ Mod de fan, sans lien avec PRINOTH ni Leica Geosystems.
 
 ---
 
-# Prinoth Extended Controls (WRS3) — English — v1.3.0
+# Prinoth Extended Controls (WRS3) — English — v1.4.0
 
 Extra settings for **PRINOTH** groomers (Bison X, Leitwolf, Husky):
 parallel tiller offset, depth, down pressure, rotation speed,
 winch information, a **live dashboard display** in the cab and a
-**Leica iCON alpine** snow-depth tablet. The mod does not affect other groomers.
+**Leica iCON alpine** snow-depth tablet. The keys and sound settings also work
+on **Kässbohrer PistenBully** groomers (see "PistenBully").
+The mod does not affect other machines.
+
+## New in v1.4.0
+- Mod keys on the PistenBully 100, 600, 600 W, 800 and 800 W: tiller offset, depth,
+  rotation, down pressure and winch force (W versions).
+- PistenBully sound adjustable with three sliders in Settings > Audio.
+- Dashboard display: temperature from the "Temperature" mod if installed ("--" when no
+  temperature is available); blade shown in green when automatic blade levelling is active.
+- Compatibility with the "Auto Blade Leveling" mod.
+- Compatibility with the "PistenBully Main Dashboard Display" mod: it can show the PistenBully
+  tiller settings and winch force.
+- Fix: HUD icons were not displayed for some players (game blade icon shown instead).
 
 ## New in v1.3.0
 - Reworked Prinoth sound: stronger engine, louder tracks, beeps and horn
@@ -157,7 +210,7 @@ When updating from a previous version, replace the whole folder.
 | Numpad `*` / `/` | Depth: deeper / shallower (50 % = default setting) |
 | I / M | Down pressure: more / less (0 % = default setting) |
 | Numpad `.` | Rotation speed: 100 → 75 → 50 → 25 → 0 % |
-| U / J | Winch force: +10 % / −10 % (0 to 100 %) |
+| U / J | Winch force: +10 % / −10 % (0 to 100 %, proportional: 0 % = no force) |
 
 Keys can be changed in the game's key settings (vehicle category),
 where they are shown with "(Prinoth Extended Controls mod)".
@@ -198,11 +251,14 @@ and kept in the savegame, like the winch working hours, turns and force.
 Engine hours advance while the engine runs, kilometres while the machine moves.
 
 ## Sound
-Three sliders are added in Settings > Audio (100 % = original game volume,
-0 to 600 %); they only affect Prinoth groomers:
-- **Prinoth engine** (400 % by default): idle, high rpm, load and driving;
-- **Prinoth tracks** (200 % by default): tracks and snow;
-- **Prinoth beeps and horn** (400 % by default): reverse beep, forward beep and horn.
+Six sliders are added in Settings > Audio (100 % = original game volume,
+0 to 600 %), three for Prinoth and three for PistenBully groomers:
+- **Engine** (Prinoth 400 %, PistenBully 100 % by default): idle, high rpm, load and driving;
+- **Tracks** (Prinoth 200 %, PistenBully 100 % by default): tracks and snow;
+- **Beeps and horn** (Prinoth 400 %, PistenBully 100 % by default): reverse beep,
+  forward beep and horn.
+
+Other machines are not affected.
 
 The game only applies a new engine volume when the engine sound restarts: when you enter
 a machine with the engine running (or switch to it with Tab), or after moving a slider,
@@ -224,9 +280,32 @@ The tablet screen is only on while you are in the machine with the engine runnin
 Two CGA100 GNSS antennas (yellow and black) are mounted on the roof, behind the beacons.
 The tablet and antennas are decorative: no keys, nothing to set up.
 
+## PistenBully
+On the Kässbohrer PistenBully 100, 600, 600 W, 800 and 800 W:
+- the mod keys work as on Prinoth groomers: tiller offset (Numpad 7 / 8 / 9), depth,
+  rotation speed, down pressure, and winch force (U / J) on W versions;
+- the tiller offset uses an estimated geometry (arm length from the game,
+  between 1 and 2.5 m): the result is approximate;
+- the sound has its own sliders (see "Sound").
+
+The HUD panel, dashboard display and Leica tablet remain specific to Prinoth groomers.
+The "PistenBully Main Dashboard Display" mod (optional) can show the PistenBully tiller settings and
+winch force: the mod provides them read-only.
+
+## Compatible mods
+- **[PistenBully Main Dashboard Display](https://discord.com/channels/619085287263305748/1582229467571425331)** (by Redshock): shows the PistenBully
+  settings (see above).
+- **[Temperature](https://discord.com/channels/619085287263305748/1581073705914859672)** (by Ejč): if installed, the top bar of the dashboard display
+  shows its local temperature (depending on altitude) instead of the weather temperature.
+- **[Auto Blade Leveling](https://discord.com/channels/619085287263305748/1581637240042299392)** (by Redshock): when automatic levelling is active,
+  the blade is shown in green on the dashboard display.
+
+The links lead to the Discord server where these mods are published.
+
 ## Limitations
 - Single player or host only.
 - Tiller settings are not saved.
+- On PistenBully groomers, the tiller offset is approximate (estimated geometry).
 - The tablet screen is not touch-enabled, and the buttons on its front do nothing.
 - Hour and kilometre counters start at zero on machines never driven
   with v1.2.0.
