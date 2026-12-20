@@ -288,11 +288,6 @@ local function traceTerrain(zRef)
         local z = ok and type(hit) == "table" and hit.z or nil
         Z[tkey(p[1], p[2])] = type(z) == "number" and z or false
         TERR.count = TERR.count + 1
-        if type(z) ~= "number" then TERR.miss = (TERR.miss or 0) + 1 end
-        -- bilan unique après le premier remplissage (à retirer après réglage)
-        if TERR.count == 1500 then
-            log(string.format("relief : 1500 points relevés, %d sans mesure", TERR.miss or 0))
-        end
         if not ok and not TERR.errLogged then
             TERR.errLogged = true
             log("ERREUR relief du terrain : " .. tostring(hit))

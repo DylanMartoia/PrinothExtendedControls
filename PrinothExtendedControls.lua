@@ -8,7 +8,7 @@
 -- la fraise se décale latéralement en restant parallèle (parallélogramme).
 -- Les axes des os ne sont pas documentés : une calibration automatique les mesure.
 
-local T = { version = "1.4.0" }
+local T = { version = "1.5.0" }
 
 -- ---------- Textes affichés (français si le jeu est en français, sinon anglais) ----------
 local TXT = {

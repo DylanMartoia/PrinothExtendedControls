@@ -1,4 +1,4 @@
-# Prinoth Extended Controls (WRS3) — v1.4.0
+# Prinoth Extended Controls (WRS3) — v1.5.0
 
 Réglages supplémentaires pour les dameuses **PRINOTH** (Bison X, Leitwolf, Husky) :
 décalage parallèle de la fraise, profondeur, pression d'appui, vitesse de rotation,
@@ -6,6 +6,19 @@ informations sur le treuil, un **écran de bord dynamique** dans la cabine et un
 **Leica iCON alpine** de mesure de hauteur de neige. Les touches et le réglage du son
 fonctionnent aussi sur les **Kässbohrer PistenBully** (voir « PistenBully »).
 Le mod n'agit pas sur les autres machines.
+
+## Nouveautés v1.5.0
+Tablette Leica iCON alpine :
+- Relief du terrain dans la vue 3D : bosses, creux, falaises, cassures et descentes,
+  affichés par rapport au sol sous la machine.
+- La dameuse de la vue 3D s'incline quand elle n'est pas parallèle au sol (bosse,
+  rebord, sortie de tranchée), d'après l'inclinomètre.
+- Vue plus fluide : la neige est mesurée deux fois par seconde et la vue suit la
+  machine en continu (environ quatre images par seconde), sans coût supplémentaire par image.
+- Quadrillage fixé au sol et régulier (plus de lignes horizontales parasites).
+- Épaisseur de neige lissée sur environ 2 m dans la vue 3D : plus de couleurs arc-en-ciel,
+  de pointes ni de bandes irrégulières hors piste. Les valeurs sous la lame et les
+  chenilles restent les valeurs mesurées.
 
 ## Nouveautés v1.4.0
 - Touches du mod sur les PistenBully 100, 600, 600 W, 800 et 800 W : décalage de la fraise,
@@ -108,13 +121,15 @@ le mod relance une fois le son du moteur (petit bruit d'arrêt puis de démarrag
 ## Tablette Leica iCON alpine
 Une tablette MCP80 à taille réelle (262 × 167 mm, écran 8") est posée au sol, à gauche
 de la pédale d'accélérateur, dans la Leitwolf, la Leitwolf W, la Bison X et la Bison X W.
-Elle affiche en direct, d'après le moteur de neige du jeu (mise à jour chaque seconde) :
+Elle affiche en direct, d'après le moteur de neige du jeu (neige mesurée deux fois par
+seconde, vue qui suit la machine en continu) :
 - en haut : l'épaisseur de neige sous la lame, la pente et le dévers de la machine
   (icônes qui suivent l'angle), l'épaisseur de neige sous les chenilles.
   La couleur des cases suit l'échelle de la carte ;
-- au centre : une vue 3D du terrain autour de la dameuse (environ 40 × 44 m), colorée selon
-  l'épaisseur de neige : gris = pas de neige, puis rouge (peu), orange, jaune, vert,
-  cyan, bleu, violet (plus de 2 m) ;
+- au centre : une vue 3D du terrain autour de la dameuse (environ 40 × 44 m), avec son
+  relief par rapport au sol sous la machine, colorée selon l'épaisseur de neige :
+  gris = pas de neige, puis rouge (peu), orange, jaune, vert, cyan, bleu, violet
+  (plus de 2 m). La dameuse s'y incline quand elle n'est pas parallèle au sol ;
 - en bas : l'altitude et le cap.
 
 L'écran de la tablette ne s'allume que si l'on est dans la machine, moteur en marche.
@@ -148,6 +163,8 @@ Les liens mènent au serveur Discord où ces mods sont publiés.
 - Les réglages de la fraise ne sont pas sauvegardés.
 - Sur les PistenBully, le décalage de la fraise est approché (géométrie estimée).
 - L'écran de la tablette n'est pas tactile, et les boutons de sa façade ne font rien.
+- Sur les rochers, la tablette affiche une épaisseur de neige : c'est la valeur renvoyée
+  par la mesure de neige du jeu à ces endroits.
 - Les compteurs d'heures et de kilomètres partent de zéro sur les machines jamais conduites
   avec la v1.2.0.
 
@@ -159,7 +176,7 @@ Mod de fan, sans lien avec PRINOTH ni Leica Geosystems.
 
 ---
 
-# Prinoth Extended Controls (WRS3) — English — v1.4.0
+# Prinoth Extended Controls (WRS3) — English — v1.5.0
 
 Extra settings for **PRINOTH** groomers (Bison X, Leitwolf, Husky):
 parallel tiller offset, depth, down pressure, rotation speed,
@@ -167,6 +184,19 @@ winch information, a **live dashboard display** in the cab and a
 **Leica iCON alpine** snow-depth tablet. The keys and sound settings also work
 on **Kässbohrer PistenBully** groomers (see "PistenBully").
 The mod does not affect other machines.
+
+## New in v1.5.0
+Leica iCON alpine tablet:
+- Terrain relief in the 3D view: bumps, hollows, cliffs, slope breaks and descents,
+  shown relative to the ground under the machine.
+- The groomer in the 3D view tilts when it is not parallel to the ground (bump,
+  edge, climbing out of a trench), based on the inclinometer.
+- Smoother view: snow is measured twice per second and the view follows the
+  machine continuously (about four frames per second), with no extra cost per frame.
+- Grid anchored to the ground and regular (no more stray horizontal lines).
+- Snow depth smoothed over about 2 m in the 3D view: no more rainbow colors,
+  spikes or irregular bands off-piste. The values under the blade and the
+  tracks remain the measured values.
 
 ## New in v1.4.0
 - Mod keys on the PistenBully 100, 600, 600 W, 800 and 800 W: tiller offset, depth,
@@ -267,13 +297,15 @@ the mod restarts the engine sound once (short stop and start sound).
 ## Leica iCON alpine tablet
 A full-size MCP80 tablet (262 × 167 mm, 8" screen) sits on the floor, left
 of the accelerator pedal, in the Leitwolf, Leitwolf W, Bison X and Bison X W.
-It shows live, from the game's snow system (updated every second):
+It shows live, from the game's snow system (snow measured twice per second, view
+following the machine continuously):
 - top: snow depth under the blade, machine pitch and roll
   (icons following the angle), snow depth under the tracks.
   Tile colors follow the map scale;
-- center: a 3D view of the terrain around the groomer (about 40 × 44 m), colored by
-  snow depth: grey = no snow, then red (little), orange, yellow, green,
-  cyan, blue, purple (more than 2 m);
+- center: a 3D view of the terrain around the groomer (about 40 × 44 m), with its
+  relief relative to the ground under the machine, colored by snow depth:
+  grey = no snow, then red (little), orange, yellow, green, cyan, blue, purple
+  (more than 2 m). The groomer tilts when it is not parallel to the ground;
 - bottom: altitude and heading.
 
 The tablet screen is only on while you are in the machine with the engine running.
@@ -307,6 +339,8 @@ The links lead to the Discord server where these mods are published.
 - Tiller settings are not saved.
 - On PistenBully groomers, the tiller offset is approximate (estimated geometry).
 - The tablet screen is not touch-enabled, and the buttons on its front do nothing.
+- On rocks, the tablet shows a snow depth: this is the value returned by the
+  game's snow measurement at those spots.
 - Hour and kilometre counters start at zero on machines never driven
   with v1.2.0.
 
