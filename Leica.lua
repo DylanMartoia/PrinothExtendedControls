@@ -28,7 +28,9 @@ local MODELS = {
 local TABLET_W, TABLET_H = 0.262, 0.167   -- MCP80 : 262 x 167 mm, écran 8" de 174 x 106 mm
 local POSE = { x = 0, y = 0, z = 0, roll = 0, pitch = 51.3, yaw = 0, w = TABLET_W, h = TABLET_H }
 
-local QUERY_PERIOD = 1.0
+local QUERY_PERIOD = 0.5     -- mesures de neige (s)
+local REDRAW_PERIOD = 0.2    -- redessin au plus toutes les 0,2 s, mouvement compensé
+local DRAW_BANDS, BLIT_BANDS = 8, 6   -- travail réparti sur plusieurs images
 local CELL_M = 1
 local BACK, FWD, SIDE = 19, 19, 22
 local BLADE_M, TOOL_HALF_M = 3, 3
@@ -42,6 +44,8 @@ local HOR = TOP_H + 16
 local FOC = 250
 local CAM_F, CAM_H = -18, 8.0
 local EXAG = 1.8
+-- Relief du terrain (sous la neige) : écart au plan de la machine, borné pour la vue.
+local TERRAIN_EXAG, TERRAIN_MAX = 1.0, 7.0
 local Z_NEAR, Z_FAR = 8, 50
 
 local function fr()
@@ -188,13 +192,116 @@ local function writeRegion(x0, y0, w, h, getPix, rt)
     local ok, err = pcall(TextureRenderTarget.writeColors, rt or S.rt, rows, { offsetX = H - y0 - h, offsetY = x0 })
     if not ok and not S.wErr then S.wErr = true; log("ERREUR writeColors : " .. tostring(err)) end
 end
-local function screenPix(x, y)
-    local i = (y - SY0) * SW + (x - SX0) + 1
-    return FR_[i] or 0, FG_[i] or 0, FB_[i] or 0
+-- Envoi de l'écran 3D : même résultat que writeRegion(..., screenPix), sans appel de
+-- fonction par pixel et avec un cache des couleurs déjà converties.
+local VEC_RAW = {}
+local VEC_RAW_N = 0
+local function writeScreen(x0, w)
+    local rows = {}
+    local fr, fg, fb, cache = FR_, FG_, FB_, VEC_RAW
+    for j = 1, w do
+        local x = x0 + j - 1
+        local row = {}
+        local i = (SH - 1) * SW + x + 1
+        for k = 1, SH do
+            local r, g, b = fr[i] or 0, fg[i] or 0, fb[i] or 0
+            local key = math.floor(r) * 65536 + math.floor(g) * 256 + math.floor(b)
+            local v = cache[key]
+            if not v then
+                v = vec(r, g, b)
+                cache[key] = v
+                VEC_RAW_N = VEC_RAW_N + 1
+            end
+            row[k] = v
+            i = i - SW
+        end
+        rows[j] = row
+    end
+    if VEC_RAW_N > 200000 then VEC_RAW, VEC_RAW_N = {}, 0 end
+    local ok, err = pcall(TextureRenderTarget.writeColors, S.rt, rows, { offsetX = H - SY0 - SH, offsetY = SX0 + x0 })
+    if not ok and not S.wErr then S.wErr = true; log("ERREUR writeColors : " .. tostring(err)) end
 end
 
 -- ---------- Dessin de l'écran ----------
 local floor, max, min, sqrt = math.floor, math.max, math.min, math.sqrt
+
+-- ---------- Relief du terrain ----------
+-- La grille de neige ne donne que l'épaisseur de neige. L'altitude du sol (terrain seul,
+-- sans la neige ni les véhicules) est relevée avec World.sampleGroundBelow, comme le fait
+-- le jeu pour garder sa caméra au-dessus de la neige. Le terrain ne change pas : chaque
+-- point (maillage de 1 m dans le monde) est relevé une seule fois, quelques dizaines par
+-- image, puis gardé en mémoire.
+local TERR = { z = {}, queue = {}, head = 1, tail = 0, count = 0, budget = 120 }
+-- file d'attente avec compteurs explicites (l'opérateur # est indéfini sur une table
+-- dont le début a été vidé : des points se perdaient et n'étaient jamais mesurés)
+local function tpush(ix, iy)
+    TERR.tail = TERR.tail + 1
+    TERR.queue[TERR.tail] = { ix, iy }
+end
+local function terrainReady()
+    if TERR.ok == nil then
+        TERR.ok = type(World) == "table" and type(World.sampleGroundBelow) == "function"
+            and ECollisionChannel ~= nil and ECollisionChannel.LandscapeOC ~= nil
+        if TERR.ok then TERR.channels = { ECollisionChannel.LandscapeOC }
+        else log("relief du terrain indisponible (World.sampleGroundBelow absent)") end
+    end
+    return TERR.ok
+end
+local function tkey(ix, iy) return ix * 131072 + iy end
+-- altitude du terrain au point (x, y) du monde, nil si pas encore relevée
+local function terrainAt(x, y)
+    local fx, fy = floor(x), floor(y)
+    local tx, ty = x - fx, y - fy
+    local Z = TERR.z
+    local z00, z10 = Z[tkey(fx, fy)], Z[tkey(fx + 1, fy)]
+    local z01, z11 = Z[tkey(fx, fy + 1)], Z[tkey(fx + 1, fy + 1)]
+    if z00 == nil then Z[tkey(fx, fy)] = true; tpush(fx, fy) end
+    if z10 == nil then Z[tkey(fx + 1, fy)] = true; tpush(fx + 1, fy) end
+    if z01 == nil then Z[tkey(fx, fy + 1)] = true; tpush(fx, fy + 1) end
+    if z11 == nil then Z[tkey(fx + 1, fy + 1)] = true; tpush(fx + 1, fy + 1) end
+    -- moyenne pondérée des coins mesurés (un coin manqué ne fait pas un trou)
+    local s, w = 0, 0
+    if type(z00) == "number" then local k = (1 - tx) * (1 - ty); s, w = s + z00 * k, w + k end
+    if type(z10) == "number" then local k = tx * (1 - ty); s, w = s + z10 * k, w + k end
+    if type(z01) == "number" then local k = (1 - tx) * ty; s, w = s + z01 * k, w + k end
+    if type(z11) == "number" then local k = tx * ty; s, w = s + z11 * k, w + k end
+    if w < 0.05 then return nil end
+    return s / w
+end
+-- relevés en attente, au plus TERR.budget par image, autour de l'altitude zRef
+local function traceTerrain(zRef)
+    if not TERR.ok then return end
+    local q, Z = TERR.queue, TERR.z
+    local n = 0
+    while TERR.head <= TERR.tail and n < TERR.budget do
+        local p = q[TERR.head]
+        q[TERR.head] = nil
+        TERR.head = TERR.head + 1
+        n = n + 1
+        local at = Vector3:new(p[1], p[2], zRef)
+        local ok, hit = pcall(World.sampleGroundBelow, at, 150, 300, TERR.ignore, TERR.channels)
+        if not ok and TERR.ignore == nil then
+            -- liste d'acteurs à ignorer peut-être obligatoire : on passe une liste vide
+            TERR.ignore = {}
+            ok, hit = pcall(World.sampleGroundBelow, at, 150, 300, TERR.ignore, TERR.channels)
+        end
+        local z = ok and type(hit) == "table" and hit.z or nil
+        Z[tkey(p[1], p[2])] = type(z) == "number" and z or false
+        TERR.count = TERR.count + 1
+        if type(z) ~= "number" then TERR.miss = (TERR.miss or 0) + 1 end
+        -- bilan unique après le premier remplissage (à retirer après réglage)
+        if TERR.count == 1500 then
+            log(string.format("relief : 1500 points relevés, %d sans mesure", TERR.miss or 0))
+        end
+        if not ok and not TERR.errLogged then
+            TERR.errLogged = true
+            log("ERREUR relief du terrain : " .. tostring(hit))
+        end
+    end
+    if TERR.head > TERR.tail then TERR.queue, TERR.head, TERR.tail = {}, 1, 0 end
+    -- mémoire bornée : on repart de zéro au-delà de 200 000 points (~ 200 km de trajet)
+    if TERR.count > 200000 then TERR.z, TERR.queue, TERR.head, TERR.tail, TERR.count = {}, {}, 1, 0, 0 end
+end
 
 -- Grille de neige préparée (hauteur exagérée et couleur ombrée par case).
 local G = {}
@@ -203,35 +310,225 @@ local function prepareGrid(res)
     if not res or type(res.heightsM) ~= "table" then return end
     local F, C, hs = res.forwardTileCount, res.sideTileCount, res.heightsM
     if not F or not C or F < 3 or C < 3 then return end
-    local gh, gr, gg, gb = {}, {}, {}, {}
+    local gh, gr, gg, gb, gd = {}, {}, {}, {}, {}
+    -- relief du terrain de chaque case : écart au plan de la machine (repère de la mesure)
+    local rel = {}
+    local o, fw, rt, up = res.pecLoc, res.pecFwd, res.pecRight, res.pecUp
+    if fw and not rt then rt = { x = -fw.y, y = fw.x } end
+    if o and fw and terrainReady() then
+        -- altitude du sol de chaque case (les cases manquantes sont mises en attente)
+        local zs, xs, ys = {}, {}, {}
+        for r = 0, F - 1 do
+            local df = (r - BACK) * CELL_M
+            for c = 0, C - 1 do
+                local ds = (c - SIDE) * CELL_M
+                local i = r * C + c + 1
+                local x = o.x + fw.x * df + rt.x * ds
+                local y = o.y + fw.y * df + rt.y * ds
+                xs[i], ys[i], zs[i] = x, y, terrainAt(x, y)
+            end
+        end
+        -- Référence : le plan du sol juste sous la machine (~12 m x 6 m), prolongé sur toute
+        -- la vue. Les pentes, falaises et descentes autour gardent leur vraie forme par
+        -- rapport au sol sur lequel roule la machine, et un talus voisin ne fausse pas ce
+        -- plan. La dameuse dessinée est inclinée par rapport à ce même plan.
+        local n, sf, ss, sz, sff, sss, sfs, sfz, ssz = 0, 0, 0, 0, 0, 0, 0, 0, 0
+        for r = BACK - 6, BACK + 6 do
+            for c = SIDE - 3, SIDE + 3 do
+                local zt = (r >= 0 and r < F and c >= 0 and c < C) and zs[r * C + c + 1]
+                if zt then
+                    local df, ds = (r - BACK) * CELL_M, (c - SIDE) * CELL_M
+                    n, sf, ss, sz = n + 1, sf + df, ss + ds, sz + zt
+                    sff, sss, sfs = sff + df * df, sss + ds * ds, sfs + df * ds
+                    sfz, ssz = sfz + df * zt, ssz + ds * zt
+                end
+            end
+        end
+        if n >= 12 then
+            local mf, ms_, mz = sf / n, ss / n, sz / n
+            local cff, css, cfs = sff / n - mf * mf, sss / n - ms_ * ms_, sfs / n - mf * ms_
+            local cfz, csz = sfz / n - mf * mz, ssz / n - ms_ * mz
+            local det = cff * css - cfs * cfs
+            if math.abs(det) > 1e-6 then
+                local b = (cfz * css - csz * cfs) / det
+                local c = (csz * cff - cfz * cfs) / det
+                local a = mz - b * mf - c * ms_
+                G.slopeF, G.slopeS = b, c
+                G.slopeQ, G.slopeR = { x = fw.x, y = fw.y }, { x = rt.x, y = rt.y }
+                for r = 0, F - 1 do
+                    local df = (r - BACK) * CELL_M
+                    -- derrière la machine, le relief s'efface sur 8 m : en descente, le haut
+                    -- de la pente derrière formait un mur entre la caméra et la dameuse
+                    local k = df >= -2 and 1 or max(0, 1 + (df + 2) / 6)
+                    for cc = 0, C - 1 do
+                        local i = r * C + cc + 1
+                        local zt = zs[i]
+                        if zt then
+                            rel[i] = (zt - (a + b * df + c * (cc - SIDE) * CELL_M)) * TERRAIN_EXAG * k
+                        end
+                    end
+                end
+            end
+        end
+        -- cases sans mesure (relevé en attente ou manqué) : comblées par leurs voisines,
+        -- sinon elles retombaient à 0 et formaient des pointes au milieu des pentes
+        local missing = 0
+        for _ = 1, 4 do
+            local fill = {}
+            missing = 0
+            for r = 0, F - 1 do
+                for c = 0, C - 1 do
+                    local i = r * C + c + 1
+                    if rel[i] == nil then
+                        local s, n = 0, 0
+                        if r > 0 and rel[i - C] then s = s + rel[i - C]; n = n + 1 end
+                        if r < F - 1 and rel[i + C] then s = s + rel[i + C]; n = n + 1 end
+                        if c > 0 and rel[i - 1] then s = s + rel[i - 1]; n = n + 1 end
+                        if c < C - 1 and rel[i + 1] then s = s + rel[i + 1]; n = n + 1 end
+                        if n > 0 then fill[i] = s / n else missing = missing + 1 end
+                    end
+                end
+            end
+            for i, v in pairs(fill) do rel[i] = v end
+            if missing == 0 then break end
+        end
+        -- lissage léger, puis écrêtage progressif (pas de plateau à bord vif)
+        local sm = {}
+        for r = 0, F - 1 do
+            for c = 0, C - 1 do
+                local s, n = 0, 0
+                for dr = -1, 1 do
+                    for dc = -1, 1 do
+                        local rr, cc = r + dr, c + dc
+                        if rr >= 0 and rr < F and cc >= 0 and cc < C then
+                            local v = rel[rr * C + cc + 1]
+                            if v then
+                                local w = (dr == 0 and dc == 0) and 4 or ((dr == 0 or dc == 0) and 2 or 1)
+                                s, n = s + v * w, n + w
+                            end
+                        end
+                    end
+                end
+                if n > 0 then
+                    local v = s / n
+                    local a = v / TERRAIN_MAX
+                    local e2 = math.exp(2 * a)
+                    sm[r * C + c + 1] = TERRAIN_MAX * (e2 - 1) / (e2 + 1)
+                end
+            end
+        end
+        rel = sm
+    end
+    -- Forme de la neige à l'écran : épaisseur lissée sur les cases voisines et plafonnée
+    -- en douceur. Au pied des rochers et dans les pentes, l'épaisseur mesurée varie de
+    -- plusieurs mètres d'une case à l'autre, ce qui dessinait des pointes. Les couleurs et
+    -- les valeurs affichées gardent l'épaisseur mesurée.
+    -- Hors des pistes damées, le jeu renvoie l'épaisseur de neige point par point sur une
+    -- surface très fine (poudreuse, rochers) : à 1 point par mètre, cela donne un damier /
+    -- moiré de 0 à 4 m d'une case à l'autre (constaté sur relevés réels). On affiche donc
+    -- l'épaisseur moyenne sur ~2 m (lissage gaussien), comme on supprime un moiré sur une
+    -- image. Les épaisseurs sous la lame et les chenilles restent les valeurs mesurées.
+    local KS = { [0] = 1, [1] = math.exp(-1 / 2.88), [2] = math.exp(-4 / 2.88) }
+    local hsm = {}
+    for r = 0, F - 1 do
+        for c = 0, C - 1 do
+            local s, n = 0, 0
+            for dr = -2, 2 do
+                local rr = r + dr
+                if rr >= 0 and rr < F then
+                    local wr = KS[dr < 0 and -dr or dr]
+                    for dc = -2, 2 do
+                        local cc = c + dc
+                        if cc >= 0 and cc < C then
+                            local v = hs[rr * C + cc + 1]
+                            if v then
+                                local w = wr * KS[dc < 0 and -dc or dc]
+                                s, n = s + v * w, n + w
+                            end
+                        end
+                    end
+                end
+            end
+            hsm[r * C + c + 1] = n > 0 and s / n or 0
+        end
+    end
+    local SNOW_SHAPE_MAX = 1.5
+    local shape = {}
+    for r = 0, F - 1 do
+        for c = 0, C - 1 do
+            local s, n = 0, 0
+            for dr = -1, 1 do
+                for dc = -1, 1 do
+                    local rr, cc = r + dr, c + dc
+                    if rr >= 0 and rr < F and cc >= 0 and cc < C then
+                        local w = (dr == 0 and dc == 0) and 4 or ((dr == 0 or dc == 0) and 2 or 1)
+                        s, n = s + hsm[rr * C + cc + 1] * w, n + w
+                    end
+                end
+            end
+            local a = (s / n) / SNOW_SHAPE_MAX
+            local e2 = math.exp(2 * a)
+            shape[r * C + c + 1] = SNOW_SHAPE_MAX * (e2 - 1) / (e2 + 1)
+        end
+    end
     local function hAt(r, c)
         r = r < 0 and 0 or (r > F - 1 and F - 1 or r)
         c = c < 0 and 0 or (c > C - 1 and C - 1 or c)
-        return (hs[r * C + c + 1] or 0) * EXAG
+        local i = r * C + c + 1
+        return shape[i] * EXAG + (rel[i] or 0)
     end
     -- lumière venant de l'avant droit, en hauteur
     local lx, ly, lz = 0.45, 0.35, 0.82
     for r = 0, F - 1 do
         for c = 0, C - 1 do
             local i = r * C + c + 1
-            local d = hs[i] or 0
+            local d = hsm[i]
             local dF = (hAt(r + 1, c) - hAt(r - 1, c)) / (2 * CELL_M)
             local dS = (hAt(r, c + 1) - hAt(r, c - 1)) / (2 * CELL_M)
             local n = sqrt(dF * dF + dS * dS + 1)
             local dot = (-dF * lx - dS * ly + lz) / n
             local sh = 0.38 + 0.72 * (dot > 0 and dot or 0)
             local cr, cg, cb = depthColor(d)
-            gh[i] = d * EXAG
+            gh[i] = hAt(r, c)
+            gd[i] = hs[i] or 0
             gr[i] = (cr * 0.88 + 200 * 0.12) * sh
             gg[i] = (cg * 0.88 + 204 * 0.12) * sh
             gb[i] = (cb * 0.88 + 210 * 0.12) * sh
         end
     end
-    G.F, G.C, G.h, G.r, G.g, G.b = F, C, gh, gr, gg, gb
+    G.F, G.C, G.h, G.r, G.g, G.b, G.d = F, C, gh, gr, gg, gb, gd
+    if not next(rel) then G.slopeF, G.slopeS, G.slopeQ, G.slopeR = nil, nil, nil, nil end
+    G.qLoc, G.qFwd, G.qRight = res.pecLoc, res.pecFwd, res.pecRight
 end
 
 -- Hauteur et couleur (bilinéaires) à fwd m devant / side m à droite, nil hors grille.
-local function sampleGrid(f, s)
+-- Repère de la mesure de neige (horizontal) et mouvement de la machine depuis la mesure :
+-- entre deux mesures, la vue suit la machine au lieu d'attendre la mesure suivante.
+local function motionFrom(root)
+    local o, fw = G.qLoc, G.qFwd
+    if not o or not fw then return nil end
+    local okL, l = pcall(Actor.getLocation, root.vehicleBody)
+    local okF, f = pcall(Actor.getForwardVector, root.vehicleBody)
+    if not (okL and okF and l and f) then return nil end
+    local qn, nn = sqrt(fw.x * fw.x + fw.y * fw.y), sqrt(f.x * f.x + f.y * f.y)
+    if qn < 1e-3 or nn < 1e-3 then return nil end
+    local qx, qy, nx, ny = fw.x / qn, fw.y / qn, f.x / nn, f.y / nn
+    -- axe « droite » de la machine au moment de la mesure (sens donné par le jeu)
+    local rx, ry = -qy, qx
+    local rt = G.qRight
+    if rt and (rt.x * rx + rt.y * ry) < 0 then rx, ry = qy, -qx end
+    local dx, dy = l.x - o.x, l.y - o.y
+    return { df = dx * qx + dy * qy, ds = dx * rx + dy * ry,
+        c = nx * qx + ny * qy, s = nx * rx + ny * ry, qx = qx, qy = qy, rx = rx, ry = ry, ox = o.x, oy = o.y }
+end
+-- point de la vue actuelle (devant f, à droite s) -> repère de la mesure
+local function toQuery(f, s)
+    local m = G.mot
+    if not m then return f, s end
+    return m.df + f * m.c - s * m.s, m.ds + f * m.s + s * m.c
+end
+
+local function sampleGridQ(f, s)
     local gh = G.h
     if not gh then return nil end
     local F, C = G.F, G.C
@@ -251,7 +548,11 @@ local function sampleGrid(f, s)
     return (gh[i00] * w00 + gh[i01] * w01 + gh[i10] * w10 + gh[i11] * w11) * e,
         gr[i00] * w00 + gr[i01] * w01 + gr[i10] * w10 + gr[i11] * w11,
         gg[i00] * w00 + gg[i01] * w01 + gg[i10] * w10 + gg[i11] * w11,
-        gb[i00] * w00 + gb[i01] * w01 + gb[i10] * w10 + gb[i11] * w11, e
+        gb[i00] * w00 + gb[i01] * w01 + gb[i10] * w10 + gb[i11] * w11, e,
+        G.d[i00] * w00 + G.d[i01] * w01 + G.d[i10] * w10 + G.d[i11] * w11
+end
+local function sampleGrid(f, s)
+    return sampleGridQ(toQuery(f, s))
 end
 
 -- épaisseur moyenne de neige (m) sur un rectangle du repère machine
@@ -260,8 +561,8 @@ local function areaDepth(f0, f1, sides)
     local sum, n = 0, 0
     for f = f0, f1, 0.5 do
         for _, s in ipairs(sides) do
-            local h = sampleGrid(f, s)
-            if h then sum = sum + h / EXAG; n = n + 1 end
+            local h, _, _, _, _, d = sampleGrid(f, s)
+            if h then sum = sum + d; n = n + 1 end
         end
     end
     return n > 0 and sum / n or nil
@@ -300,17 +601,40 @@ local function renderColumn(x)
     local dx = (x + 0.5 - SW / 2) / FOC
     local ybuf = SH
     local z = Z_NEAR
+    local m = G.mot
+    local mc, ms, mdf, mds = 1, 0, 0, 0
+    -- maillage aligné sur la machine (au moment de la mesure) mais calé sur le sol :
+    -- il ne glisse pas quand la machine avance et ne saute pas à chaque mesure
+    local of, os_ = 0, 0
+    if m then
+        mc, ms, mdf, mds = m.c, m.s, m.df, m.ds
+        of, os_ = m.ox * m.qx + m.oy * m.qy, m.ox * m.rx + m.oy * m.ry
+    end
+    -- lignes franchies depuis le pas précédent (au lieu de tester un seul point, ce qui
+    -- sautait ou épaississait les lignes au loin : lignes horizontales parasites)
+    local pu
     local pxm = 1 / FOC
     while z < Z_FAR do
-        local f, s = CAM_F + z, z * dx
-        local h, r, g, b, e = sampleGrid(f, s)
+        local f0, s0 = CAM_F + z, z * dx
+        local f, s = mdf + f0 * mc - s0 * ms, mds + f0 * ms + s0 * mc
+        local h, r, g, b, e = sampleGridQ(f, s)
         if h then
-            -- maillage triangulé de 2 m (lignes plus sombres)
-            local lw = 0.45 * z * pxm + 0.012
-            local u, v = (f * 0.5) % 1, (s * 0.5) % 1
-            local w = ((f + s) * 0.5) % 1
-            if u < lw or v < lw or w < lw * 1.4 then
-                local k = 1 - 0.24 * e
+            -- maillage triangulé de 2 m (lignes plus sombres), fixé au sol
+            local wf, ws = f + of, s + os_
+            -- lignes en travers (horizontales à l'écran) : franchissement entre deux pas
+            local iu = floor(wf * 0.5)
+            local line = pu ~= nil and iu ~= pu
+            pu = iu
+            -- lignes dans l'axe et diagonales : test du point, comme avant
+            if not line then
+                local lw = 0.45 * z * pxm + 0.012
+                local v, w = (ws * 0.5) % 1, ((wf + ws) * 0.5) % 1
+                line = v < lw or v > 1 - lw or w < lw * 1.4 or w > 1 - lw * 1.4
+            end
+            if line then
+                -- quadrillage atténué au loin, où il devenait trop serré
+                local fade = z < 20 and 1 or (z > 45 and 0.35 or 1 - 0.65 * (z - 20) / 25)
+                local k = 1 - 0.24 * e * fade
                 r, g, b = r * k, g * k, b * k
             end
             if e < 1 then
@@ -393,7 +717,16 @@ local function line(x0, y0, x1, y1, r, g, b, a)
     end
 end
 
+-- Inclinaison de la dameuse dessinée (tangage puis dévers, autour du sol sous elle)
+local MROT = nil
 local function proj(f, s, h)
+    local m = MROT
+    if m then
+        local hh = h - m.hb
+        local f1, h1 = f * m.cp - hh * m.sp, f * m.sp + hh * m.cp
+        local s2, h2 = s * m.cr - h1 * m.sr, s * m.sr + h1 * m.cr
+        f, s, h = f1, s2, h2 + m.hb
+    end
     local z = f - CAM_F
     return { SW / 2 + s * FOC / z, HOR + (CAM_H - h) * FOC / z }
 end
@@ -416,8 +749,35 @@ local function box(f0, f1, s0, s1, h0, h1, r, g, b, backCol)
     end
 end
 
-local function drawMachine()
+-- Inclinaison de la dameuse dessinée : attitude de la machine (la même mesure que
+-- l'inclinomètre, vecteur « haut » de la machine) moins la pente du sol sous elle, les
+-- deux mesurées le long des mêmes axes que le terrain affiché. En radians : tangage
+-- positif = avant plus haut, dévers positif = côté droit de l'écran plus haut.
+local function relativeTilt(root)
+    local q, r = G.slopeQ, G.slopeR
+    if not (G.slopeF and q and r) then return 0, 0 end
+    local okU, u = pcall(Actor.getUpVector, root.vehicleBody)
+    if not (okU and u and u.z and u.z > 0.2) then return 0, 0 end
+    local qn, rn = sqrt(q.x * q.x + q.y * q.y), sqrt(r.x * r.x + r.y * r.y)
+    if qn < 1e-3 or rn < 1e-3 then return 0, 0 end
+    -- pente du plan de la machine dans une direction horizontale d : -(u . d) / u.z
+    local mF = -(u.x * q.x + u.y * q.y) / qn / u.z
+    local mS = -(u.x * r.x + u.y * r.y) / rn / u.z
+    local lim = math.rad(25)
+    local p = math.atan(mF) - math.atan(G.slopeF)
+    local s = math.atan(mS) - math.atan(G.slopeS)
+    p = p > lim and lim or (p < -lim and -lim or p)
+    s = s > lim and lim or (s < -lim and -lim or s)
+    return p, s
+end
+
+local function drawMachine(root)
     local hb = (sampleGrid(0, 0)) or 0
+    local p, q = 0, 0
+    if root then p, q = relativeTilt(root) end
+    if math.abs(p) > 0.005 or math.abs(q) > 0.005 then
+        MROT = { cp = math.cos(p), sp = math.sin(p), cr = math.cos(q), sr = math.sin(q), hb = hb }
+    end
     -- ombre portée
     fillPoly({ proj(-4.8, -3.4, hb), proj(-4.8, 3.4, hb), proj(3.6, 3.2, hb), proj(3.6, -3.2, hb) }, 0, 0, 0, 0.28)
     box(2.8, 3.25, -2.9, 2.9, hb, hb + 1.25, 228, 230, 234)                         -- lame
@@ -429,6 +789,7 @@ local function drawMachine()
     box(-3.1, -2.4, -0.45, 0.45, hb + 0.35, hb + 0.7, 70, 72, 78)                    -- attelage
     box(-4.6, -3.1, -3.2, 3.2, hb + 0.05, hb + 0.7, 150, 153, 160)                   -- fraise
     box(-4.95, -4.6, -3.2, 3.2, hb, hb + 0.12, 225, 228, 232)                        -- finisseur
+    MROT = nil
 end
 
 -- ---------- Interface ----------
@@ -535,13 +896,15 @@ local function machinePose(root)
 end
 
 -- Étapes du dessin réparties sur plusieurs images : 1..4 = terrain, 5 = dameuse et interface.
-local RENDER_STEPS = 5
+local RENDER_STEPS = DRAW_BANDS + 1
 local function drawStep(step, root)
-    if step <= 4 then
-        local band = math.ceil(SW / 4)
+    if step <= DRAW_BANDS then
+        local band = math.ceil(SW / DRAW_BANDS)
         for x = (step - 1) * band, min(SW, step * band) - 1 do renderColumn(x) end
     else
-        drawMachine()
+        local okM, errM = pcall(drawMachine, root)
+        MROT = nil
+        if not okM then log("ERREUR dameuse : " .. tostring(errM)) end
         local alt, heading, pitch, roll = machinePose(root)
         drawTopBar(bladeDepth(), tracksDepth(), pitch, roll)
         drawOverlays(alt, heading)
@@ -853,13 +1216,18 @@ local function query(root)
     S.busy, S.busyT = true, 0
     local loc = Actor.getLocation(root.vehicleBody)
     local fwd = Actor.getForwardVector(root.vehicleBody)
+    local frame = { loc = loc:clone(), fwd = fwd:clone() }
+    pcall(function()
+        frame.right = Actor.getRightVector(root.vehicleBody)
+        frame.up = Actor.getUpVector(root.vehicleBody)
+    end)
     local target = root
     local ok, err = pcall(SnowSystem.querySnowHeightGrid, loc:clone(), fwd:clone(), CELL_M, BACK, FWD, SIDE, function(state, res)
         S.busy = false
         -- résultat ignoré si on a changé de véhicule entre-temps
         if S.root == target and type(res) == "table" and type(res.heightsM) == "table" then
-            S.res = res
-            S.redraw = true
+            res.pecLoc, res.pecFwd, res.pecRight, res.pecUp = frame.loc, frame.fwd, frame.right, frame.up
+            S.res, S.newRes = res, true
         end
     end)
     if not ok then S.busy = false; log("ERREUR neige : " .. tostring(err)) end
@@ -970,8 +1338,14 @@ function listener:update(dt)
             S.step, S.blit, S.redraw = nil, nil, false
             return
         end
+        -- relevés du terrain en attente (quelques dizaines par image)
+        if TERR.ok then
+            local okL, l = pcall(Actor.getLocation, root.vehicleBody)
+            if okL and l then traceTerrain(l.z) end
+        end
         -- mesures de neige (une par seconde)
         S.qT = (S.qT or 0) + dt
+        S.rT = (S.rT or 0) + dt
         if S.busy then
             S.busyT = (S.busyT or 0) + dt
             if S.busyT > 5 then S.busy = false end
@@ -980,9 +1354,13 @@ function listener:update(dt)
             query(root)
         end
         -- dessin en 5 étapes puis envoi en 4 bandes (une étape par image)
-        if S.redraw and not S.step and not S.blit then
-            S.redraw = false
-            prepareGrid(S.res)
+        if not S.step and not S.blit and S.res and (S.redraw or S.rT >= REDRAW_PERIOD) then
+            if S.newRes or not G.h then
+                S.newRes = false
+                prepareGrid(S.res)
+            end
+            S.redraw, S.rT = false, 0
+            G.mot = motionFrom(root)
             S.step = 1
         end
         if S.step then
@@ -990,12 +1368,12 @@ function listener:update(dt)
             S.step = S.step + 1
             if S.step > RENDER_STEPS then S.step, S.blit = nil, 0 end
         elseif S.blit then
-            local band = math.ceil(SW / 4)
+            local band = math.ceil(SW / BLIT_BANDS)
             local x0 = S.blit * band
             local w = math.min(band, SW - x0)
-            if w > 0 then writeRegion(SX0 + x0, SY0, w, SH, screenPix) end
+            if w > 0 then writeScreen(x0, w) end
             S.blit = S.blit + 1
-            if S.blit >= 4 then S.blit = nil end
+            if S.blit >= BLIT_BANDS then S.blit = nil end
         end
     end)
     if not ok then log("ERREUR : " .. tostring(err)); S.phase = "dead" end
