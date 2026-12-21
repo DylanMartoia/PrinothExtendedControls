@@ -29,8 +29,15 @@ local TABLET_W, TABLET_H = 0.262, 0.167   -- MCP80 : 262 x 167 mm, écran 8" de 
 local POSE = { x = 0, y = 0, z = 0, roll = 0, pitch = 51.3, yaw = 0, w = TABLET_W, h = TABLET_H }
 
 local QUERY_PERIOD = 0.5     -- mesures de neige (s)
-local REDRAW_PERIOD = 0.2    -- redessin au plus toutes les 0,2 s, mouvement compensé
-local DRAW_BANDS, BLIT_BANDS = 8, 6   -- travail réparti sur plusieurs images
+local REDRAW_PERIOD = 0.05   -- images enchaînées, mouvement compensé
+-- CONTINUOUS = true : l'écran est renouvelé en continu, tranche par tranche (chaque tranche
+-- calculée pour la position du moment). false : double tampon, image complète d'un coup.
+local CONTINUOUS = true
+local SWEEP_CHUNKS = 24               -- tranches par balayage (mode continu)
+local DRAW_BANDS, BLIT_BANDS = 16, 12 -- morceaux du mode double tampon
+local FRAME_BUDGET = 0.006            -- morceaux enchaînés tant qu'on reste sous ~6 ms
+                                      -- par image du jeu (au moins un)
+local BRIGHTNESS = 0.72               -- luminosité générale de la tablette (1 = maximum)
 local CELL_M = 1
 local BACK, FWD, SIDE = 19, 19, 22
 local BLADE_M, TOOL_HALF_M = 3, 3
@@ -58,7 +65,7 @@ end
 -- (mesuré sur capture : sortie ~ entrée^0.72) : on compense avant l'écriture.
 local GAMMA_FIX, SAT_FIX = 1.38, 1.18
 local LUT, VEC = {}, {}
-for i = 0, 255 do LUT[i] = math.floor(255 * (i / 255) ^ GAMMA_FIX + 0.5) end
+for i = 0, 255 do LUT[i] = math.floor(255 * BRIGHTNESS * (i / 255) ^ GAMMA_FIX + 0.5) end
 local function vec(r, g, b, a)
     local l = 0.299 * r + 0.587 * g + 0.114 * b
     r, g, b = l + (r - l) * SAT_FIX, l + (g - l) * SAT_FIX, l + (b - l) * SAT_FIX
@@ -123,27 +130,49 @@ local function depthColor(d)
 end
 
 -- ---------- Image de l'écran (tampon RGB) ----------
+-- FR_ : relief 3D et barre du haut. Dameuse et textes posés sur le relief vont dans un
+-- calque à part (couleur prémultipliée + opacité), mélangé au relief lors de l'envoi :
+-- le relief peut ainsi être renouvelé par tranches sans effacer la dameuse.
 local FR_, FG_, FB_ = {}, {}, {}
+local OR_, OG_, OB_, OA_ = {}, {}, {}, {}
+local ODIRTY, ODN = {}, 0
+local TOP_N = TOP_H * SW            -- indices de la barre du haut (jamais sous le relief)
+local function put(i, r, g, b)
+    if i <= TOP_N then FR_[i], FG_[i], FB_[i] = r, g, b; return end
+    if not OA_[i] then ODN = ODN + 1; ODIRTY[ODN] = i end
+    OR_[i], OG_[i], OB_[i], OA_[i] = r, g, b, 1
+end
+local function clearOverlay()
+    for n = 1, ODN do OA_[ODIRTY[n]] = nil end
+    ODN = 0
+end
 local function px(x, y, r, g, b)
     if x < 0 or y < 0 or x >= SW or y >= SH then return end
-    local i = y * SW + x + 1
-    FR_[i], FG_[i], FB_[i] = r, g, b
+    put(y * SW + x + 1, r, g, b)
 end
 local function fill(x0, y0, x1, y1, r, g, b)
     for y = math.max(0, y0), math.min(SH - 1, y1) do
         local base = y * SW + 1
-        for x = math.max(0, x0), math.min(SW - 1, x1) do
-            local i = base + x
-            FR_[i], FG_[i], FB_[i] = r, g, b
-        end
+        for x = math.max(0, x0), math.min(SW - 1, x1) do put(base + x, r, g, b) end
     end
 end
 local function blend(x, y, r, g, b, a)
     if x < 0 or y < 0 or x >= SW or y >= SH or a <= 0 then return end
     local i = y * SW + x + 1
-    FR_[i] = FR_[i] + (r - FR_[i]) * a
-    FG_[i] = FG_[i] + (g - FG_[i]) * a
-    FB_[i] = FB_[i] + (b - FB_[i]) * a
+    if i <= TOP_N then
+        FR_[i] = FR_[i] + (r - FR_[i]) * a
+        FG_[i] = FG_[i] + (g - FG_[i]) * a
+        FB_[i] = FB_[i] + (b - FB_[i]) * a
+        return
+    end
+    local oa = OA_[i]
+    if not oa then
+        ODN = ODN + 1; ODIRTY[ODN] = i
+        OR_[i], OG_[i], OB_[i], OA_[i] = r * a, g * a, b * a, a
+    else
+        local k = 1 - a
+        OR_[i], OG_[i], OB_[i], OA_[i] = OR_[i] * k + r * a, OG_[i] * k + g * a, OB_[i] * k + b * a, a + oa * k
+    end
 end
 
 local function textWidth(set, text)
@@ -196,15 +225,22 @@ end
 -- fonction par pixel et avec un cache des couleurs déjà converties.
 local VEC_RAW = {}
 local VEC_RAW_N = 0
-local function writeScreen(x0, w)
+local function writeScreen(x0, w, yFrom, yTo)
     local rows = {}
+    local n = yTo - yFrom                    -- colonne écrite de bas en haut
     local fr, fg, fb, cache = FR_, FG_, FB_, VEC_RAW
+    local oa_, or_, og_, ob_ = OA_, OR_, OG_, OB_
     for j = 1, w do
         local x = x0 + j - 1
         local row = {}
-        local i = (SH - 1) * SW + x + 1
-        for k = 1, SH do
+        local i = (yTo - 1) * SW + x + 1
+        for k = 1, n do
             local r, g, b = fr[i] or 0, fg[i] or 0, fb[i] or 0
+            local a = oa_[i]
+            if a then
+                local q = 1 - a
+                r, g, b = or_[i] + r * q, og_[i] + g * q, ob_[i] + b * q
+            end
             local key = math.floor(r) * 65536 + math.floor(g) * 256 + math.floor(b)
             local v = cache[key]
             if not v then
@@ -218,7 +254,7 @@ local function writeScreen(x0, w)
         rows[j] = row
     end
     if VEC_RAW_N > 200000 then VEC_RAW, VEC_RAW_N = {}, 0 end
-    local ok, err = pcall(TextureRenderTarget.writeColors, S.rt, rows, { offsetX = H - SY0 - SH, offsetY = SX0 + x0 })
+    local ok, err = pcall(TextureRenderTarget.writeColors, S.back or S.rt, rows, { offsetX = H - SY0 - yTo, offsetY = SX0 + x0 })
     if not ok and not S.wErr then S.wErr = true; log("ERREUR writeColors : " .. tostring(err)) end
 end
 
@@ -581,9 +617,9 @@ local function fmt(d, n)
 end
 
 -- ciel et sol enneigé lointain (brume)
-local SKY_TOP = { 150, 165, 182 }
-local SKY_HOR = { 222, 226, 232 }
-local SNOW = { 206, 210, 216 }
+local SKY_TOP = { 118, 132, 150 }
+local SKY_HOR = { 172, 178, 188 }
+local SNOW = { 160, 166, 174 }
 local function fog(z, r, g, b)
     local t = (z - 14) / 70
     if t <= 0 then return r, g, b end
@@ -651,7 +687,7 @@ local function renderColumn(x)
             ybuf = y0
             if ybuf <= TOP_H then return end
         end
-        z = z + max(0.06, z * 0.014)
+        z = z + max(0.06, z * 0.018)
     end
     -- sol plat lointain puis ciel
     for yy = ybuf - 1, TOP_H, -1 do
@@ -691,11 +727,7 @@ local function fillPoly(pts, r, g, b, a)
         if xb >= xa then
             local x0, x1 = max(0, floor(xa + 0.5)), min(SW - 1, floor(xb - 0.5))
             for x = x0, x1 do
-                if a then blend(x, y, r, g, b, a)
-                else
-                    local i = y * SW + x + 1
-                    FR_[i], FG_[i], FB_[i] = r, g, b
-                end
+                if a then blend(x, y, r, g, b, a) else put(y * SW + x + 1, r, g, b) end
             end
         end
     end
@@ -822,9 +854,9 @@ local function drawTopBar(blade, tracks, pitch, roll)
         local cr, cg, cb = depthColor(d or 0)
         fill(x0, 0, x1, TOP_H - 2, cr, cg, cb)
         fill(x0, 0, x0 + iw, TOP_H - 2, cr * 0.72, cg * 0.72, cb * 0.72)
-        local lum = 0.299 * cr + 0.587 * cg + 0.114 * cb
-        local tr, tg, tb = 255, 255, 255
-        if lum > 150 then tr, tg, tb = 12, 24, 32 end
+        -- valeur en noir, en blanc seulement sur le fond gris (pas de neige)
+        local tr, tg, tb = 12, 24, 32
+        if math.max(cr, cg, cb) - math.min(cr, cg, cb) < 40 then tr, tg, tb = 255, 255, 255 end
         icon(ic, x0 + iw / 2 + 0.5, cy - 1, 255, 255, 255)
         -- valeur + unité centrées dans la partie droite de la case
         local v = fmt(d)
@@ -890,21 +922,32 @@ local function machinePose(root)
     return alt, heading, pitch, roll
 end
 
--- Étapes du dessin réparties sur plusieurs images : 1..4 = terrain, 5 = dameuse et interface.
-local RENDER_STEPS = DRAW_BANDS + 1
-local function drawStep(step, root)
-    if step <= DRAW_BANDS then
-        local band = math.ceil(SW / DRAW_BANDS)
-        for x = (step - 1) * band, min(SW, step * band) - 1 do renderColumn(x) end
-    else
-        local okM, errM = pcall(drawMachine, root)
-        MROT = nil
-        if not okM then log("ERREUR dameuse : " .. tostring(errM)) end
-        local alt, heading, pitch, roll = machinePose(root)
-        drawTopBar(bladeDepth(), tracksDepth(), pitch, roll)
-        drawOverlays(alt, heading)
+-- Relief des colonnes x0..x1-1 (x0 pair), calculé une colonne sur deux.
+local function drawTerrain(x0, x1)
+    for x = x0, min(SW, x1) - 1 do
+        if x % 2 == 0 then renderColumn(x)
+        else
+            for yy = TOP_H, SH - 1 do
+                local i = yy * SW + x + 1
+                FR_[i], FG_[i], FB_[i] = FR_[i - 1], FG_[i - 1], FB_[i - 1]
+            end
+        end
     end
 end
+-- Barre du haut, dameuse et textes (calque refait à chaque image)
+local function drawLayer(root)
+    clearOverlay()
+    local okM, errM = pcall(drawMachine, root)
+    MROT = nil
+    if not okM then log("ERREUR dameuse : " .. tostring(errM)) end
+    local alt, heading, pitch, roll = machinePose(root)
+    local bd, td = bladeDepth(), tracksDepth()
+    drawTopBar(bd, td, pitch, roll)
+    S.topSig = string.format("%.2f|%.2f|%.0f|%.0f", bd or -1, td or -1, pitch or 0, roll or 0)
+    drawOverlays(alt, heading)
+end
+-- largeur paire des morceaux (le relief est calculé une colonne sur deux)
+local function bandWidth(n) return 2 * math.ceil(SW / 2 / n) end
 
 -- ---------- Véhicule ----------
 local function valid(v)
@@ -1171,7 +1214,13 @@ local function createTablet(root)
     end
     local rt = TextureRenderTarget.createRenderTarget2D(Vector2:new(H, W))
     if not mid or not rt then log("matériau ou texture impossible"); return nil end
-    local rec = { plane = plane, mid = mid, rt = rt, alphaMat = alphaMat, bezelDone = false }
+    -- Double tampon : l'image suivante est envoyée dans une 2e texture cachée, puis on
+    -- bascule d'un coup quand elle est complète (sinon on voyait l'écran se remplacer
+    -- bande par bande, comme un balayage d'oscilloscope). Sans 2e texture, envoi direct.
+    local okB, rt2 = false, nil
+    if not CONTINUOUS then okB, rt2 = pcall(TextureRenderTarget.createRenderTarget2D, Vector2:new(H, W)) end
+    local rec = { plane = plane, mid = mid, rt = rt, rt2 = okB and rt2 or nil, alphaMat = alphaMat, bezelDone = false, tops = {},
+        param = alphaMat and "SlateUI" or "06_Emissive" }
     S.plane = plane
     placeTablet()
     local okH, eH = pcall(makeHousing, root, cab)
@@ -1196,8 +1245,9 @@ local function activate(root)
         VEH[id] = rec
     end
     S.root, S.plane, S.mid, S.rt, S.alphaMat, S.housing = root, rec.plane, rec.mid, rec.rt, rec.alphaMat, rec.housing
+    S.back = rec.rt2
     S.rec = rec
-    S.res, S.step, S.blit, S.busy = nil, nil, nil, false
+    S.res, S.step, S.blit, S.busy, S.topShown = nil, nil, nil, false, nil
     if rec.bezelDone then
         S.phase, S.qT, S.redraw = "live", QUERY_PERIOD, true
     else
@@ -1244,6 +1294,10 @@ local function releaseAll()
             if not destroyObject(rec.rt) then bad = bad + 1 end
             rec.rt = nil
         end
+        if rec.rt2 then
+            if not destroyObject(rec.rt2) then bad = bad + 1 end
+            rec.rt2 = nil
+        end
     end
     if S.logoRT then
         if not destroyObject(S.logoRT) then bad = bad + 1 end
@@ -1282,7 +1336,12 @@ local function updateScreens(activeRec)
             local band = math.ceil(SW / BLANK_BANDS)
             local x0 = rec.blank * band
             local w = math.min(band, SW - x0)
-            if w > 0 then writeRegion(SX0 + x0, SY0, w, SH, bezel, rec.rt) end
+            if w > 0 then
+                writeRegion(SX0 + x0, SY0, w, SH, bezel, rec.rt)
+                if rec.rt2 then writeRegion(SX0 + x0, SY0, w, SH, bezel, rec.rt2) end
+                rec.tops = {}
+                S.topShown = nil
+            end
             rec.blank = rec.blank + 1
             if rec.blank >= BLANK_BANDS then rec.blank = nil end
         end
@@ -1314,6 +1373,9 @@ function listener:update(dt)
             local x0 = S.initX
             local w = math.min(40, W - x0)
             writeRegion(x0, 0, w, H, bezel)
+            if S.back then writeRegion(x0, 0, w, H, bezel, S.back) end
+            if S.rec then S.rec.tops = {} end
+            S.topShown = nil
             S.initX = x0 + w
             if S.initX >= W then
                 if S.alphaMat then
@@ -1348,28 +1410,73 @@ function listener:update(dt)
             S.qT = 0
             query(root)
         end
-        -- dessin en 5 étapes puis envoi en 4 bandes (une étape par image)
-        if not S.step and not S.blit and S.res and (S.redraw or S.rT >= REDRAW_PERIOD) then
-            if S.newRes or not G.h then
-                S.newRes = false
-                prepareGrid(S.res)
+        -- Dessin puis envoi de l'image, en petits morceaux enchaînés tant que le temps
+        -- passé dans cette image du jeu reste sous FRAME_BUDGET (au moins un morceau).
+        local clock = os and os.clock
+        local t0 = clock and clock() or 0
+        local units = 0
+        repeat
+            units = units + 1
+            local done = false
+            if not S.step and not S.blit then
+                if not (S.res and (S.redraw or S.rT >= REDRAW_PERIOD)) then break end
+                S.redraw, S.rT = false, 0
+                S.step = 0
+                if S.newRes or not G.h then
+                    S.newRes = false
+                    prepareGrid(S.res)   -- nouvelle mesure de neige : un morceau à elle seule
+                end
+            elseif S.step == 0 then
+                G.mot = motionFrom(root)
+                drawLayer(root)
+                S.step = 1
+                if CONTINUOUS and S.topSig ~= S.topShown then
+                    -- barre du haut envoyée d'un bloc (pas de chiffres à moitié renouvelés)
+                    writeScreen(0, SW, 0, TOP_H)
+                    S.topShown = S.topSig
+                end
+            elseif CONTINUOUS then
+                -- tranche suivante : relief calculé pour la position du moment, puis envoyé
+                local band = bandWidth(SWEEP_CHUNKS)
+                local x0 = (S.step - 1) * band
+                local w = math.min(band, SW - x0)
+                G.mot = motionFrom(root)
+                if w > 0 then
+                    drawTerrain(x0, x0 + w)
+                    writeScreen(x0, w, TOP_H, SH)
+                end
+                S.step = S.step + 1
+                if x0 + w >= SW then S.step, done = nil, true end
+            elseif S.step then
+                local band = bandWidth(DRAW_BANDS)
+                local x0 = (S.step - 1) * band
+                drawTerrain(x0, x0 + band)
+                S.step = S.step + 1
+                if x0 + band >= SW then S.step, S.blit = nil, 0 end
+            else
+                local band = math.ceil(SW / BLIT_BANDS)
+                local x0 = S.blit * band
+                local w = math.min(band, SW - x0)
+                local rec = S.rec
+                local tops = rec and rec.tops
+                local sameTop = tops and S.back and tops[S.back] == S.topSig
+                if w > 0 then writeScreen(x0, w, sameTop and TOP_H or 0, SH) end
+                S.blit = S.blit + 1
+                if S.blit >= BLIT_BANDS then
+                    S.blit, done = nil, true
+                    if rec and S.back and rec.rt2 then
+                        -- image complète : on l'affiche d'un coup, l'ancienne devient la cachée
+                        local okS = pcall(MaterialInstanceDynamic.setTexture, S.mid, rec.param, S.back)
+                        if okS then
+                            if tops then tops[S.back] = S.topSig end
+                            rec.rt, rec.rt2 = rec.rt2, rec.rt
+                            S.rt, S.back = rec.rt, rec.rt2
+                        end
+                    end
+                end
             end
-            S.redraw, S.rT = false, 0
-            G.mot = motionFrom(root)
-            S.step = 1
-        end
-        if S.step then
-            drawStep(S.step, root)
-            S.step = S.step + 1
-            if S.step > RENDER_STEPS then S.step, S.blit = nil, 0 end
-        elseif S.blit then
-            local band = math.ceil(SW / BLIT_BANDS)
-            local x0 = S.blit * band
-            local w = math.min(band, SW - x0)
-            if w > 0 then writeScreen(x0, w) end
-            S.blit = S.blit + 1
-            if S.blit >= BLIT_BANDS then S.blit = nil end
-        end
+            if done then break end   -- une image complète au plus par image du jeu
+        until (clock and clock() - t0 >= FRAME_BUDGET) or (not clock and units >= 2)
     end)
     if not ok then log("ERREUR : " .. tostring(err)); S.phase = "dead" end
 end
@@ -1379,7 +1486,7 @@ end
 local function shutdown()
     releaseAll()
     S.root, S.rec, S.res, S.blit, S.step, S.busy = nil, nil, nil, nil, nil, false
-    S.plane, S.mid, S.rt, S.housing = nil, nil, nil, nil
+    S.plane, S.mid, S.rt, S.back, S.housing = nil, nil, nil, nil, nil
     S.phase, S.closedScenario = "closed", g_scenario
 end
 local function reopen()
