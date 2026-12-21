@@ -1,11 +1,26 @@
-# Prinoth Extended Controls (WRS3) — v1.5.0
+# Prinoth Extended Controls (WRS3) — v1.6.0
 
 Réglages supplémentaires pour les dameuses **PRINOTH** (Bison X, Leitwolf, Husky) :
 décalage parallèle de la fraise, profondeur, pression d'appui, vitesse de rotation,
-informations sur le treuil, un **écran de bord dynamique** dans la cabine et une tablette
+informations sur le treuil, un **écran de bord dynamique** avec **caméra de recul** dans la cabine et une tablette
 **Leica iCON alpine** de mesure de hauteur de neige. Les touches et le réglage du son
 fonctionnent aussi sur les **Kässbohrer PistenBully** (voir « PistenBully »).
 Le mod n'agit pas sur les autres machines.
+
+## Nouveautés v1.6.0
+Caméra de recul sur l'écran de bord (Bison X, Leitwolf, Husky) :
+- En marche avant, l'image de la caméra s'affiche dans la case en haut à droite de l'écran de bord.
+- En marche arrière, elle passe en plein écran, en grand-angle, pour voir la fraise sur
+  toute sa largeur. Elle reste affichée à l'arrêt et laisse la place aux jauges dès que
+  la machine repart en avant.
+- La caméra est fixée à l'arrière de la cabine : elle suit la pente et le dévers de la machine.
+
+Tablette Leica iCON alpine :
+- Rafraîchissement en continu, par tranches : plus de bande verticale qui défile quand on
+  zoome sur l'écran, et vue nettement plus fluide pour le même coût.
+- Tablette moins lumineuse et fond de la vue 3D moins blanc, pour ne plus éblouir dans la cabine.
+- Épaisseurs de neige sous la lame et les chenilles toujours écrites en noir (en blanc
+  seulement sur fond gris, quand il n'y a pas de neige).
 
 ## Nouveautés v1.5.0
 Tablette Leica iCON alpine :
@@ -95,9 +110,21 @@ L'écran Prinoth du tableau de bord de la cabine affiche en direct :
 - **compte-tours** : bande et aiguille bleues qui suivent le régime moteur, flèches de clignotants
   vertes ; au centre, heures moteur, kilomètres, vitesse en km/h, P rouge (frein à main serré)
   et N jaune (machine à l'arrêt) ;
-- **jauge de carburant** qui suit le niveau du réservoir (orange sous 20 %).
+- **jauge de carburant** qui suit le niveau du réservoir (orange sous 20 %) ;
+- **caméra de recul** : image en direct dans la case en haut à droite, en plein écran en
+  marche arrière (voir « Caméra de recul »).
 
 L'écran est mis à jour 10 fois par seconde ; seules les zones qui changent sont redessinées.
+
+## Caméra de recul
+Une caméra filme derrière la machine, depuis l'arrière de la cabine, et suit sa pente et son dévers.
+- Marche avant : son image s'affiche dans la case en haut à droite de l'écran de bord.
+- Marche arrière : dès que la machine est commandée en arrière, l'image passe en plein écran,
+  en grand-angle (la fraise est visible sur toute sa largeur, les bords sont un peu étirés).
+  Elle reste en plein écran à l'arrêt et laisse la place aux jauges quand la machine repart en avant.
+
+Une seule caméra sert pour toute la partie : elle passe d'une Prinoth à l'autre et se met
+en pause quand on n'est pas dans une Prinoth.
 
 ## Compteurs
 Les heures moteur et les kilomètres de chaque machine sont comptés par le mod (le jeu n'en a pas)
@@ -122,7 +149,7 @@ le mod relance une fois le son du moteur (petit bruit d'arrêt puis de démarrag
 Une tablette MCP80 à taille réelle (262 × 167 mm, écran 8") est posée au sol, à gauche
 de la pédale d'accélérateur, dans la Leitwolf, la Leitwolf W, la Bison X et la Bison X W.
 Elle affiche en direct, d'après le moteur de neige du jeu (neige mesurée deux fois par
-seconde, vue qui suit la machine en continu) :
+seconde, vue renouvelée en continu par tranches, qui suit la machine) :
 - en haut : l'épaisseur de neige sous la lame, la pente et le dévers de la machine
   (icônes qui suivent l'angle), l'épaisseur de neige sous les chenilles.
   La couleur des cases suit l'échelle de la carte ;
@@ -167,6 +194,8 @@ Les liens mènent au serveur Discord où ces mods sont publiés.
   par la mesure de neige du jeu à ces endroits.
 - Les compteurs d'heures et de kilomètres partent de zéro sur les machines jamais conduites
   avec la v1.2.0.
+- La caméra de recul fait calculer l'image de la scène une deuxième fois : selon la carte
+  graphique, elle peut coûter quelques images par seconde quand on est dans une Prinoth.
 
 ## Langue
 Les textes affichés en jeu sont en français si le jeu est en français, en anglais sinon
@@ -176,14 +205,29 @@ Mod de fan, sans lien avec PRINOTH ni Leica Geosystems.
 
 ---
 
-# Prinoth Extended Controls (WRS3) — English — v1.5.0
+# Prinoth Extended Controls (WRS3) — English — v1.6.0
 
 Extra settings for **PRINOTH** groomers (Bison X, Leitwolf, Husky):
 parallel tiller offset, depth, down pressure, rotation speed,
-winch information, a **live dashboard display** in the cab and a
+winch information, a **live dashboard display** with a **rear-view camera** in the cab and a
 **Leica iCON alpine** snow-depth tablet. The keys and sound settings also work
 on **Kässbohrer PistenBully** groomers (see "PistenBully").
 The mod does not affect other machines.
+
+## New in v1.6.0
+Rear-view camera on the dashboard display (Bison X, Leitwolf, Husky):
+- When driving forward, the camera image is shown in the top-right box of the dashboard display.
+- When reversing, it switches to full screen, with a wide angle to see the whole width of
+  the tiller. It stays on while stopped and gives way to the gauges as soon as the
+  machine moves forward again.
+- The camera is fixed to the back of the cab: it follows the machine's pitch and roll.
+
+Leica iCON alpine tablet:
+- Continuous refresh, slice by slice: no more vertical band sweeping across the screen
+  when zooming in, and a much smoother view for the same cost.
+- Dimmer tablet and less white 3D view background, so it no longer dazzles in the cab.
+- Snow depths under the blade and the tracks always written in black (white only
+  on a grey background, when there is no snow).
 
 ## New in v1.5.0
 Leica iCON alpine tablet:
@@ -271,9 +315,21 @@ The Prinoth screen on the cab dashboard shows live:
 - **tachometer**: blue band and needle following engine rpm, green indicator
   arrows; in the center, engine hours, kilometres, speed in km/h, red P (parking brake on)
   and yellow N (machine stopped);
-- **fuel gauge** following the tank level (orange below 20 %).
+- **fuel gauge** following the tank level (orange below 20 %);
+- **rear-view camera**: live image in the top-right box, full screen when reversing
+  (see "Rear-view camera").
 
 The screen is updated 10 times per second; only the changed areas are redrawn.
+
+## Rear-view camera
+A camera films behind the machine from the back of the cab and follows its pitch and roll.
+- Driving forward: its image is shown in the top-right box of the dashboard display.
+- Reversing: as soon as the machine is driven backwards, the image switches to full screen,
+  with a wide angle (the whole width of the tiller is visible, the edges are slightly stretched).
+  It stays full screen while stopped and gives way to the gauges when the machine moves forward again.
+
+A single camera is used for the whole game: it moves from one Prinoth to another and is
+paused when you are not in a Prinoth.
 
 ## Counters
 Engine hours and kilometres of each machine are counted by the mod (the game has none)
@@ -298,7 +354,7 @@ the mod restarts the engine sound once (short stop and start sound).
 A full-size MCP80 tablet (262 × 167 mm, 8" screen) sits on the floor, left
 of the accelerator pedal, in the Leitwolf, Leitwolf W, Bison X and Bison X W.
 It shows live, from the game's snow system (snow measured twice per second, view
-following the machine continuously):
+refreshed continuously slice by slice, following the machine):
 - top: snow depth under the blade, machine pitch and roll
   (icons following the angle), snow depth under the tracks.
   Tile colors follow the map scale;
@@ -343,6 +399,8 @@ The links lead to the Discord server where these mods are published.
   game's snow measurement at those spots.
 - Hour and kilometre counters start at zero on machines never driven
   with v1.2.0.
+- The rear-view camera makes the game render the scene a second time: depending on the
+  graphics card, it may cost a few frames per second while you are in a Prinoth.
 
 ## Language
 In-game texts are in French if the game is in French, in English otherwise
