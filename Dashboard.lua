@@ -1042,6 +1042,229 @@ local function applyTexture()
     if not ok and not S.applyErr then S.applyErr = true; log("ERREUR affichage : " .. tostring(err)) end
 end
 
+-- ===== Caméra de recul =====
+-- Une caméra native du moteur filme derrière la cabine. Marche avant : son image s'affiche
+-- dans une petite vignette posée sur le rectangle en haut à droite de l'écran de bord.
+-- Marche arrière (pompe hydraulique vers l'arrière) : elle remplace tout l'écran de bord,
+-- et y reste à l'arrêt jusqu'à ce que la machine reparte en avant. Erreurs : « RECUL » dans log.txt.
+local REAR_CAMERA = true
+local REAR_INSET = true
+local REAR, REAR_FAILED = {}, false
+-- caméra : distance derrière le centre de la machine et hauteur (m), inclinaison (°)
+local REAR_BACK, REAR_UP, REAR_PITCH = 1.5, 3.0, -30
+local FOV_FULL, FOV_INSET = 150, 120   -- plein écran : ~132° visibles en largeur
+local INSET_W, INSET_H = 640, 504      -- texture de la vignette (rectangle de 87,5 x 68,9 mm)
+local PLANE = "/Engine/BasicShapes/Plane.Plane"
+local DISPLAY_MAT = "/WRS3_Core/03_Vehicles/SnowCats/Prinoth/Shared/Materials/MI_Prinoth_Display.MI_Prinoth_Display"
+-- Vignette dans le repère de la cabine (m, °), calculée depuis le modèle 3D des cabines
+-- (exports FModel) : l'écran de bord est un quadrilatère de 176,5 x 280,4 mm dont on
+-- connaît les coins et les coordonnées de texture. La case en haut à droite du fond
+-- (pixels 515-824 x 61-309 de la texture) y est posée 3 mm devant la dalle. X du plan =
+-- droite de l'image, Y = bas de l'image. Bison X et Leitwolf : même écran ; Husky :
+-- même écran décalé de 50,6 cm vers la gauche.
+local INSET_POSE = {
+    bison = { x = 0.1007, y = 0.5858, z = 0.9397 },
+    leitwolf = { x = 0.1007, y = 0.5858, z = 0.9397 },
+    husky = { x = 0.1007, y = 0.0794, z = 0.9397 },
+}
+local INSET = { roll = 69.73, pitch = -5.28, yaw = 138.11, w = 0.0875, h = 0.0689 }
+local function insetPose(root)
+    local n = nameOf(root) or ""
+    return INSET_POSE[n:find("husky", 1, true) and "husky" or (n:find("leitwolf", 1, true) and "leitwolf" or "bison")]
+end
+local function rlog(s) log("RECUL " .. s) end
+local INSETS = {}   -- vignette de chaque cabine (gardée, cachée quand inutile)
+local function destroyObj(o)
+    if not o then return true end
+    local ok = pcall(Object.destroy, o)
+    if not ok and type(o) == "table" and o.id then ok = pcall(Object.destroy, o.id) end
+    return ok
+end
+-- Position et orientation fixées à la machine : la caméra suit le tangage et le dévers
+-- (axes de la caméra calculés dans le repère de la dameuse, puis convertis en angles).
+local function rearPose(root)
+    local b = root.vehicleBody
+    local o, f, u, r = Actor.getLocation(b), Actor.getForwardVector(b), Actor.getUpVector(b), Actor.getRightVector(b)
+    local pos = Vector3:new(o.x - f.x * REAR_BACK + u.x * REAR_UP, o.y - f.y * REAR_BACK + u.y * REAR_UP,
+        o.z - f.z * REAR_BACK + u.z * REAR_UP)
+    local a = math.rad(-REAR_PITCH)
+    local c, s = math.cos(a), math.sin(a)
+    -- X : vers l'arrière et vers le bas ; Y : droite de l'image (= gauche de la machine)
+    local X = { -f.x * c - u.x * s, -f.y * c - u.y * s, -f.z * c - u.z * s }
+    local Y = { -r.x, -r.y, -r.z }
+    local Z = { X[2] * Y[3] - X[3] * Y[2], X[3] * Y[1] - X[1] * Y[3], X[1] * Y[2] - X[2] * Y[1] }
+    local yaw = math.atan2(X[2], X[1])
+    local pitch = math.atan2(X[3], math.sqrt(X[1] * X[1] + X[2] * X[2]))
+    local sy, cy = -math.sin(yaw), math.cos(yaw)
+    local roll = math.atan2(Z[1] * sy + Z[2] * cy, Y[1] * sy + Y[2] * cy)
+    return pos, Vector3:new(math.deg(roll), math.deg(pitch), math.deg(yaw))
+end
+
+-- ---- vignette (plan posé sur l'écran de bord) ----
+local function placeInset(root)
+    local a, p = REAR.anchor, REAR.plane
+    if not (a and p) then return end
+    local at = insetPose(root)
+    pcall(SceneComponent.setRelativeLocation, a, Vector3:new(at.x, at.y, at.z))
+    pcall(SceneComponent.setRelativeRotation, a, Vector3:new(INSET.roll, INSET.pitch, INSET.yaw))
+    pcall(SceneComponent.setRelativeScale, p, Vector3:new(INSET.w, INSET.h, 1))
+end
+local function showInset(on)
+    if REAR.plane and REAR.insetOn ~= on then
+        REAR.insetOn = on
+        local ok, e = pcall(SceneComponent.setVisibility, REAR.plane, on)
+        if not ok and not REAR.visErr then REAR.visErr = true; rlog("setVisibility -> " .. tostring(e)) end
+    end
+end
+local function makeInset(root, tex)
+    local cab = Actor.getSceneComponent(root.vehicleBody, "SK_Cab")
+    if not cab then rlog("cabine introuvable"); return end
+    local okA, anchor = pcall(Actor.createSceneComponent, root.vehicleBody, "PEC_RearInsetAnchor", cab)
+    local okP, plane = pcall(Actor.createStaticMeshComponent, root.vehicleBody, "PEC_RearInset", okA and anchor or cab)
+    if not (okA and anchor and okP and plane) then rlog("vignette : création impossible"); return end
+    StaticMeshComponent.setStaticMesh(plane, PLANE)
+    pcall(SceneComponent.setCollisionEnabled, plane, false)
+    PrimitiveComponent.setMaterial(plane, DISPLAY_MAT, 0)
+    local mid = PrimitiveComponent.createMaterialInstanceDynamic(plane, 0)
+    -- sans ce réglage, le matériau de l'écran reste éteint (image noire)
+    local okE, eE = pcall(MaterialInstanceDynamic.setScalar, mid, "EmissiveStrength", 1.0)
+    if not okE then rlog("EmissiveStrength -> " .. tostring(eE)) end
+    local okT, eT = pcall(MaterialInstanceDynamic.setTexture, mid, PARAM, tex)
+    if not okT then rlog("vignette : texture -> " .. tostring(eT)) end
+    REAR.anchor, REAR.plane, REAR.insetMid = anchor, plane, mid
+    placeInset(root)
+end
+
+-- ---- marche arrière ----
+-- Même règle que le bip de recul du jeu : les dameuses (moteur hydraulique) reculent
+-- quand la sortie de la pompe est négative. À l'arrêt (sortie nulle), on garde l'état
+-- précédent : la caméra reste affichée après une marche arrière jusqu'à repartir en avant.
+local function reversing(root)
+    local out
+    pcall(function()
+        local mc = root.activeMovementComponent
+        if mc and HydraulicMotorComponent and mc:isInstance(HydraulicMotorComponent) then
+            out = mc:getPumpOutput()
+        elseif mc then
+            local g = mc:getCurrentGear()
+            out = (g == -1) and -1 or ((type(g) == "number" and g > 0) and 1 or 0)
+        end
+    end)
+    if type(out) ~= "number" then
+        if not REAR.noPump then REAR.noPump = true; rlog("sens de marche illisible") end
+        return REAR.full or false
+    end
+    if out < -0.01 then return true end
+    if out > 0.01 then return false end
+    return REAR.full or false
+end
+
+-- Une seule caméra pour toute la partie, créée à la première Prinoth puis déplacée de
+-- machine en machine. Hors service, elle est mise en pause (plus de rendu).
+local CAM = nil   -- { actor, comp }
+local function camRunning(on)
+    if not CAM then return end
+    pcall(Actor.setActorTicksEnabled, CAM.actor, on)
+    pcall(SceneComponent.setActive, CAM.comp, on)
+    pcall(SceneComponent.setComponentTickEnabled, CAM.comp, on)
+    pcall(Actor.setHiddenInGame, CAM.actor, not on)
+end
+local function camValid()
+    if not CAM then return false end
+    local ok, v = pcall(Object.isValid, CAM.actor)
+    return not ok or v ~= false
+end
+local function rearStop()
+    if REAR.full and S.mid and S.rt then applyTexture() end
+    showInset(false)
+    if CAM and REAR.comp then
+        -- caméra en pause, sur une texture minuscule : elle ne coûte plus rien
+        pcall(SceneCaptureComponent2D.createRenderTexture, CAM.comp, Vector2:new(8, 8))
+        camRunning(false)
+    end
+    REAR = {}   -- la vignette reste attachée à sa cabine, cachée, réutilisée au retour
+end
+-- fin de partie : la caméra est détruite pour de bon
+local function camDestroy()
+    if not CAM then return end
+    local a = CAM.actor
+    CAM = nil
+    if not destroyObj(a) then rlog("caméra non détruite") end
+end
+-- La caméra n'a qu'une texture : en créer une nouvelle détruit la précédente (relevé en
+-- jeu). On la recrée donc à la taille voulue à chaque passage plein écran / vignette.
+local function setTarget(full)
+    local comp = REAR.comp
+    -- sans vignette, la caméra rend dans une texture minuscule en marche avant (presque gratuit)
+    local size = full and Vector2:new(1024, 1024) or (REAR_INSET and Vector2:new(INSET_W, INSET_H) or Vector2:new(8, 8))
+    local ok, tex = pcall(SceneCaptureComponent2D.createRenderTexture, comp, size)
+    if not (ok and tex) then rlog("createRenderTexture -> " .. tostring(tex)); return nil end
+    pcall(SceneCaptureComponent2D.setFieldOfView, comp, full and FOV_FULL or FOV_INSET)
+    REAR.tex = tex
+    return tex
+end
+local function rearStart(root)
+    REAR.tried = true
+    if not camValid() then
+        CAM = nil
+        if not Actor.spawnNativeClass then rlog("spawnNativeClass absent"); return end
+        local pos, rot = rearPose(root)
+        local okA, act = pcall(Actor.spawnNativeClass, "/Script/Engine.SceneCapture2D", Transform:new(pos, rot))
+        if not (okA and act) then rlog("spawnNativeClass -> " .. tostring(act)); return end
+        local okC, comp = pcall(Actor.getSceneComponent, act, "NewSceneCaptureComponent2D")
+        if not (okC and comp) then rlog("composant -> " .. tostring(comp)); destroyObj(act); return end
+        CAM = { actor = act, comp = comp }
+    end
+    REAR.actor, REAR.comp = CAM.actor, CAM.comp
+    camRunning(true)
+    local texInset = setTarget(false)
+    if not texInset then return end
+    local ins = REAR_INSET and INSETS[S.mid]
+    if ins then
+        REAR.anchor, REAR.plane, REAR.insetMid = ins.anchor, ins.plane, ins.mid
+        pcall(MaterialInstanceDynamic.setTexture, ins.mid, PARAM, texInset)
+        placeInset(root)
+    elseif REAR_INSET then
+        local okV, eV = pcall(makeInset, root, texInset)
+        if not okV then rlog("ERREUR vignette : " .. tostring(eV)) end
+        if REAR.plane then INSETS[S.mid] = { anchor = REAR.anchor, plane = REAR.plane, mid = REAR.insetMid } end
+    end
+    REAR.full = false
+    REAR.ok = true
+end
+-- true : l'écran de bord montre la caméra en plein écran (pas de jauges à dessiner)
+local function rearUpdate(root, dt)
+    if REAR_FAILED then return false end
+    REAR.t = (REAR.t or 0) + dt
+    if not REAR.tried then
+        if REAR.t < 1 then return false end
+        local ok, e = pcall(rearStart, root)
+        if not ok then rlog("ERREUR " .. tostring(e)) end
+        if not REAR.ok then REAR_FAILED = true; rearStop(); rlog("abandon"); return false end
+    end
+    if not REAR.ok then return false end
+    local okP, pos, rot = pcall(rearPose, root)
+    if okP then
+        local ok, e = pcall(Actor.setTransform, REAR.actor, Transform:new(pos, rot))
+        if not ok and not REAR.tErr then REAR.tErr = true; rlog("setTransform -> " .. tostring(e)) end
+    end
+    local full = reversing(root)
+    if full ~= REAR.full then
+        REAR.full = full
+        local tex = setTarget(full)
+        if full then
+            local ok6, e6 = pcall(MaterialInstanceDynamic.setTexture, S.mid, PARAM, tex)
+            if not ok6 then rlog("plein écran -> " .. tostring(e6)) end
+        else
+            applyTexture()
+            if REAR.insetMid and tex then pcall(MaterialInstanceDynamic.setTexture, REAR.insetMid, PARAM, tex) end
+        end
+    end
+    showInset(not full)
+    return full
+end
+-- ===== fin de la caméra de recul =====
+
 local listener = {}
 function listener:update(dt)
     if S.phase == "dead" or not dt or dt <= 0 then return end
@@ -1050,11 +1273,15 @@ function listener:update(dt)
     end
     local ok, err = pcall(function()
         local root = localVehicle()
-        if not valid(root) or not isPrinoth(root) then return end
+        if not valid(root) or not isPrinoth(root) then
+            if REAR_CAMERA and REAR.actor then rearStop() end
+            return
+        end
         S.root = root
         local mid = displayMaterial(root)
         if not mid then return end
         if S.mid ~= mid then
+            if REAR_CAMERA then rearStop() end
             local rec = CABS[mid]
             if not rec then
                 local rt = createTarget()
@@ -1080,6 +1307,7 @@ function listener:update(dt)
                 S.phase = "live"
             end
         elseif S.phase == "live" then
+            if REAR_CAMERA and rearUpdate(root, dt) then return end
             S.acc = S.acc + dt
             S.tempPoll = (S.tempPoll or 0) + dt
             S.bladePoll = (S.bladePoll or 0) + dt
@@ -1099,6 +1327,7 @@ end
 -- Les textures de rendu doivent être libérées avant la fermeture du niveau
 -- (sinon Unreal plante en quittant : « World Leaks »).
 local function shutdown()
+    if REAR_CAMERA then rearStop(); camDestroy() end
     for _, rec in pairs(CABS) do
         if rec.rt then
             local okD = pcall(Object.destroy, rec.rt)
@@ -1107,6 +1336,7 @@ local function shutdown()
         end
     end
     CABS = {}
+    INSETS = {}
     S.mid, S.rt, S.rec = nil, nil, nil
     S.phase, S.closedScenario = "closed", g_scenario
 end
