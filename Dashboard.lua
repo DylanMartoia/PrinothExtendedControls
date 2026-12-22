@@ -1043,16 +1043,33 @@ local function applyTexture()
 end
 
 -- ===== Caméra de recul =====
--- Une caméra native du moteur filme derrière la cabine. Marche avant : son image s'affiche
--- dans une petite vignette posée sur le rectangle en haut à droite de l'écran de bord.
--- Marche arrière (pompe hydraulique vers l'arrière) : elle remplace tout l'écran de bord,
--- et y reste à l'arrêt jusqu'à ce que la machine reparte en avant. Erreurs : « RECUL » dans log.txt.
+-- Une caméra native du moteur (une seule pour toute la partie) est attachée à la machine, à
+-- l'emplacement de sa caméra de recul modélisée. Marche avant : son image s'affiche dans une
+-- vignette posée sur la case en haut à droite de l'écran de bord. Marche arrière (pompe
+-- hydraulique vers l'arrière) : elle remplace tout l'écran de bord, et y reste à l'arrêt
+-- jusqu'à ce que la machine reparte en avant. Hors d'une Prinoth, elle est en pause.
+-- Messages d'erreur : lignes « RECUL » dans log.txt.
 local REAR_CAMERA = true
 local REAR_INSET = true
 local REAR, REAR_FAILED = {}, false
--- caméra : distance derrière le centre de la machine et hauteur (m), inclinaison (°)
-local REAR_BACK, REAR_UP, REAR_PITCH = 1.5, 3.0, -30
-local FOV_FULL, FOV_INSET = 150, 120   -- plein écran : ~132° visibles en largeur
+-- Position de la vraie caméra modélisée sur chaque machine (exports FModel des modèles 3D,
+-- repère de la machine en m : x vers l'avant, y vers la droite, z vers le haut), 3 cm
+-- derrière son objectif pour ne pas filmer son boîtier. Sans treuil : petit boîtier à objectif
+-- rond (4 x 2 x 2 cm, avec son câble) sous la barre arrière du toit de la cabine, côté droit,
+-- objectif tourné droit vers l'arrière. Avec treuil : boîtier à objectif rond
+-- sous le haut de l'arceau du treuil, au centre (objectif tourné de 5° vers le bas).
+-- pitch : inclinaison de l'objectif modélisé (°, négatif = vers le bas).
+-- fovFull : angle de champ en plein écran (marche arrière) ; fovInset : angle de champ dans
+-- la vignette en haut à droite (marche avant). En degrés, sur la largeur de l'image ; en
+-- plein écran, l'écran en hauteur n'en montre que la partie centrale (environ 60 %).
+-- Valeurs réglées en jeu pour chaque machine.
+local CAM_POSE = {
+    husky = { x = 0.140, y = 0.2886, z = 2.427, pitch = 0, fovFull = 120, fovInset = 95 },
+    bison = { x = 0.640, y = 0.2886, z = 2.627, pitch = 0, fovFull = 120, fovInset = 90 },
+    bisonWinch = { x = -0.996, y = 0, z = 2.543, pitch = -5, fovFull = 145, fovInset = 125 },
+    leitwolf = { x = 1.103, y = 0.2286, z = 2.595, pitch = 0, fovFull = 105, fovInset = 80 },
+    leitwolfWinch = { x = -0.546, y = 0, z = 2.663, pitch = -5, fovFull = 130, fovInset = 100 },
+}
 local INSET_W, INSET_H = 640, 504      -- texture de la vignette (rectangle de 87,5 x 68,9 mm)
 local PLANE = "/Engine/BasicShapes/Plane.Plane"
 local DISPLAY_MAT = "/WRS3_Core/03_Vehicles/SnowCats/Prinoth/Shared/Materials/MI_Prinoth_Display.MI_Prinoth_Display"
@@ -1080,14 +1097,35 @@ local function destroyObj(o)
     if not ok and type(o) == "table" and o.id then ok = pcall(Object.destroy, o.id) end
     return ok
 end
+-- la machine a-t-elle un treuil (sur elle ou sur une machine attelée) ?
+local function hasWinch(root)
+    local found = false
+    pcall(function()
+        if not RopeWinchComponent then return end
+        if root:getComponentOfType(RopeWinchComponent) then found = true; return end
+        for _, v in ipairs(g_vehicleManager:getRegisteredVehicles()) do
+            if valid(v) and v:getParentVehicle() == root and v:getComponentOfType(RopeWinchComponent) then
+                found = true; return
+            end
+        end
+    end)
+    return found
+end
+local function camPose(root)
+    local n = nameOf(root) or ""
+    local key = n:find("husky", 1, true) and "husky" or (n:find("leitwolf", 1, true) and "leitwolf" or "bison")
+    if key ~= "husky" and hasWinch(root) then key = key .. "Winch" end
+    return CAM_POSE[key]
+end
 -- Position et orientation fixées à la machine : la caméra suit le tangage et le dévers
 -- (axes de la caméra calculés dans le repère de la dameuse, puis convertis en angles).
 local function rearPose(root)
+    local cp = REAR.pose or CAM_POSE.bison
     local b = root.vehicleBody
     local o, f, u, r = Actor.getLocation(b), Actor.getForwardVector(b), Actor.getUpVector(b), Actor.getRightVector(b)
-    local pos = Vector3:new(o.x - f.x * REAR_BACK + u.x * REAR_UP, o.y - f.y * REAR_BACK + u.y * REAR_UP,
-        o.z - f.z * REAR_BACK + u.z * REAR_UP)
-    local a = math.rad(-REAR_PITCH)
+    local pos = Vector3:new(o.x + f.x * cp.x + r.x * cp.y + u.x * cp.z, o.y + f.y * cp.x + r.y * cp.y + u.y * cp.z,
+        o.z + f.z * cp.x + r.z * cp.y + u.z * cp.z)
+    local a = math.rad(-cp.pitch)
     local c, s = math.cos(a), math.sin(a)
     -- X : vers l'arrière et vers le bas ; Y : droite de l'image (= gauche de la machine)
     local X = { -f.x * c - u.x * s, -f.y * c - u.y * s, -f.z * c - u.z * s }
@@ -1199,12 +1237,14 @@ local function setTarget(full)
     local size = full and Vector2:new(1024, 1024) or (REAR_INSET and Vector2:new(INSET_W, INSET_H) or Vector2:new(8, 8))
     local ok, tex = pcall(SceneCaptureComponent2D.createRenderTexture, comp, size)
     if not (ok and tex) then rlog("createRenderTexture -> " .. tostring(tex)); return nil end
-    pcall(SceneCaptureComponent2D.setFieldOfView, comp, full and FOV_FULL or FOV_INSET)
+    local cp = REAR.pose or CAM_POSE.bison
+    pcall(SceneCaptureComponent2D.setFieldOfView, comp, full and cp.fovFull or cp.fovInset)
     REAR.tex = tex
     return tex
 end
 local function rearStart(root)
     REAR.tried = true
+    REAR.pose = camPose(root)
     if not camValid() then
         CAM = nil
         if not Actor.spawnNativeClass then rlog("spawnNativeClass absent"); return end
@@ -1217,6 +1257,18 @@ local function rearStart(root)
     end
     REAR.actor, REAR.comp = CAM.actor, CAM.comp
     camRunning(true)
+    -- Caméra attachée à la machine : elle bouge avec elle dans la même image (placée à la
+    -- main à chaque image, elle avait une image de retard et semblait avancer / reculer).
+    local cp = REAR.pose
+    local okAt, eAt = pcall(Actor.attachToActor, CAM.actor, root.vehicleBody)
+    if okAt then
+        local okL, eL = pcall(Actor.setRelativeLocation, CAM.actor, Vector3:new(cp.x, cp.y, cp.z))
+        local okR, eR = pcall(Actor.setRelativeRotation, CAM.actor, Vector3:new(0, cp.pitch, 180))
+        REAR.attached = okL and okR
+        if not REAR.attached then rlog("position relative -> " .. tostring(eL) .. " / " .. tostring(eR)) end
+    else
+        rlog("attachToActor -> " .. tostring(eAt))
+    end
     local texInset = setTarget(false)
     if not texInset then return end
     local ins = REAR_INSET and INSETS[S.mid]
@@ -1243,7 +1295,8 @@ local function rearUpdate(root, dt)
         if not REAR.ok then REAR_FAILED = true; rearStop(); rlog("abandon"); return false end
     end
     if not REAR.ok then return false end
-    local okP, pos, rot = pcall(rearPose, root)
+    local okP, pos, rot = false, nil, nil
+    if not REAR.attached then okP, pos, rot = pcall(rearPose, root) end   -- secours : placée à chaque image
     if okP then
         local ok, e = pcall(Actor.setTransform, REAR.actor, Transform:new(pos, rot))
         if not ok and not REAR.tErr then REAR.tErr = true; rlog("setTransform -> " .. tostring(e)) end

@@ -1,4 +1,4 @@
-# Prinoth Extended Controls (WRS3) — v1.6.0
+# Prinoth Extended Controls (WRS3) — v1.6.1
 
 Réglages supplémentaires pour les dameuses **PRINOTH** (Bison X, Leitwolf, Husky) :
 décalage parallèle de la fraise, profondeur, pression d'appui, vitesse de rotation,
@@ -6,6 +6,16 @@ informations sur le treuil, un **écran de bord dynamique** avec **caméra de re
 **Leica iCON alpine** de mesure de hauteur de neige. Les touches et le réglage du son
 fonctionnent aussi sur les **Kässbohrer PistenBully** (voir « PistenBully »).
 Le mod n'agit pas sur les autres machines.
+
+## Nouveautés v1.6.1
+Caméra de recul :
+- La caméra est placée exactement à l'emplacement de la caméra de recul modélisée sur
+  chaque machine : sous la barre arrière du toit de la cabine, ou sous l'arceau du treuil
+  sur les modèles à treuil. Elle regarde dans la direction de l'objectif modélisé.
+- Elle est attachée à la machine : elle ne bouge plus d'avant en arrière quand la machine
+  avance ou recule.
+- Angles de champ réglés pour chaque machine, en plein écran et dans la vignette
+  (plus de grand-angle commun).
 
 ## Nouveautés v1.6.0
 Caméra de recul sur l'écran de bord (Bison X, Leitwolf, Husky) :
@@ -117,11 +127,17 @@ L'écran Prinoth du tableau de bord de la cabine affiche en direct :
 L'écran est mis à jour 10 fois par seconde ; seules les zones qui changent sont redessinées.
 
 ## Caméra de recul
-Une caméra filme derrière la machine, depuis l'arrière de la cabine, et suit sa pente et son dévers.
+Nécessite WRS3 Hotfix #3 ou plus récent ; sur une version plus ancienne, le reste du mod
+fonctionne normalement, sans la caméra.
+
+Une caméra filme derrière la machine depuis l'emplacement de sa caméra de recul modélisée :
+sous la barre arrière du toit de la cabine (Bison X, Leitwolf, Husky), ou sous l'arceau du
+treuil sur les modèles à treuil. Elle est attachée à la machine et suit sa pente et son dévers.
 - Marche avant : son image s'affiche dans la case en haut à droite de l'écran de bord.
-- Marche arrière : dès que la machine est commandée en arrière, l'image passe en plein écran,
-  en grand-angle (la fraise est visible sur toute sa largeur, les bords sont un peu étirés).
+- Marche arrière : dès que la machine est commandée en arrière, l'image passe en plein écran.
   Elle reste en plein écran à l'arrêt et laisse la place aux jauges quand la machine repart en avant.
+
+L'angle de champ est réglé pour chaque machine, en plein écran et dans la vignette.
 
 Une seule caméra sert pour toute la partie : elle passe d'une Prinoth à l'autre et se met
 en pause quand on n'est pas dans une Prinoth.
@@ -205,7 +221,7 @@ Mod de fan, sans lien avec PRINOTH ni Leica Geosystems.
 
 ---
 
-# Prinoth Extended Controls (WRS3) — English — v1.6.0
+# Prinoth Extended Controls (WRS3) — English — v1.6.1
 
 Extra settings for **PRINOTH** groomers (Bison X, Leitwolf, Husky):
 parallel tiller offset, depth, down pressure, rotation speed,
@@ -213,6 +229,16 @@ winch information, a **live dashboard display** with a **rear-view camera** in t
 **Leica iCON alpine** snow-depth tablet. The keys and sound settings also work
 on **Kässbohrer PistenBully** groomers (see "PistenBully").
 The mod does not affect other machines.
+
+## New in v1.6.1
+Rear-view camera:
+- The camera sits exactly where the rear-view camera is modelled on each machine: under the
+  rear bar of the cab roof, or under the winch frame on winch models. It looks in the
+  direction of the modelled lens.
+- It is attached to the machine: it no longer drifts back and forth when the machine
+  drives forward or backward.
+- Fields of view tuned for each machine, in full screen and in the inset
+  (no more shared wide angle).
 
 ## New in v1.6.0
 Rear-view camera on the dashboard display (Bison X, Leitwolf, Husky):
@@ -322,11 +348,17 @@ The Prinoth screen on the cab dashboard shows live:
 The screen is updated 10 times per second; only the changed areas are redrawn.
 
 ## Rear-view camera
-A camera films behind the machine from the back of the cab and follows its pitch and roll.
+Requires WRS3 Hotfix #3 or later; on an older version, the rest of the mod works normally,
+without the camera.
+
+A camera films behind the machine from where its rear-view camera is modelled: under the
+rear bar of the cab roof (Bison X, Leitwolf, Husky), or under the winch frame on winch
+models. It is attached to the machine and follows its pitch and roll.
 - Driving forward: its image is shown in the top-right box of the dashboard display.
-- Reversing: as soon as the machine is driven backwards, the image switches to full screen,
-  with a wide angle (the whole width of the tiller is visible, the edges are slightly stretched).
+- Reversing: as soon as the machine is driven backwards, the image switches to full screen.
   It stays full screen while stopped and gives way to the gauges when the machine moves forward again.
+
+The field of view is tuned for each machine, in full screen and in the inset.
 
 A single camera is used for the whole game: it moves from one Prinoth to another and is
 paused when you are not in a Prinoth.
