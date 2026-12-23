@@ -845,6 +845,15 @@ local function clampDeg(v)
     return v < -45 and -45 or (v > 45 and 45 or v)
 end
 
+-- Texte des cases lame / chenilles : blanc sur fond foncé, noir sur fond clair.
+-- Luminance du fond telle qu'affichée sur l'écran (0..1). Le seuil donne le meilleur
+-- contraste ; un petit écart évite que la couleur du texte clignote près du seuil.
+local TEXT_DARK_L, TEXT_HYST = 0.24, 0.03
+local tileWhite = {}
+local function lum(r, g, b)
+    return 0.2126 * (r / 255) ^ 2.2 + 0.7152 * (g / 255) ^ 2.2 + 0.0722 * (b / 255) ^ 2.2
+end
+
 local function drawTopBar(blade, tracks, pitch, roll)
     fill(0, 0, SW - 1, TOP_H - 1, 34, 36, 40)
     local tw = 120
@@ -854,9 +863,15 @@ local function drawTopBar(blade, tracks, pitch, roll)
         local cr, cg, cb = depthColor(d or 0)
         fill(x0, 0, x1, TOP_H - 2, cr, cg, cb)
         fill(x0, 0, x0 + iw, TOP_H - 2, cr * 0.72, cg * 0.72, cb * 0.72)
-        -- valeur en noir, en blanc seulement sur le fond gris (pas de neige)
+        -- valeur en blanc sur fond foncé, en noir sur fond clair
+        local l = lum(cr, cg, cb)
+        local white = tileWhite[x0]
+        if white == nil then white = l < TEXT_DARK_L
+        elseif white and l > TEXT_DARK_L + TEXT_HYST then white = false
+        elseif not white and l < TEXT_DARK_L - TEXT_HYST then white = true end
+        tileWhite[x0] = white
         local tr, tg, tb = 12, 24, 32
-        if math.max(cr, cg, cb) - math.min(cr, cg, cb) < 40 then tr, tg, tb = 255, 255, 255 end
+        if white then tr, tg, tb = 255, 255, 255 end
         icon(ic, x0 + iw / 2 + 0.5, cy - 1, 255, 255, 255)
         -- valeur + unité centrées dans la partie droite de la case
         local v = fmt(d)
