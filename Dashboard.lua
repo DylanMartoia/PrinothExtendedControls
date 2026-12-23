@@ -1209,7 +1209,10 @@ local function camRunning(on)
 end
 local function camValid()
     if not CAM then return false end
-    local ok, v = pcall(Object.isValid, CAM.actor)
+    -- Object.isValid attend l'identifiant de l'objet : avec la table de l'acteur, il
+    -- répondait « non valide » et une nouvelle caméra était créée à chaque reprise.
+    local a = CAM.actor
+    local ok, v = pcall(Object.isValid, type(a) == "table" and a.id or a)
     return not ok or v ~= false
 end
 local function rearStop()
