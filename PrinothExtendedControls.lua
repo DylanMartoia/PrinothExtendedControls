@@ -707,12 +707,24 @@ end
 -- Le jeu n'en a pas : on les compte nous-mêmes et on les garde dans la sauvegarde,
 -- accrochés au composant d'usure de la machine (persistant).
 local MACH = setmetatable({}, { __mode = "k" })
+-- Depuis le hotfix du 22/12/2026, les propriétés des composants du jeu passent par leur
+-- métatable : on les lit et on les écrit normalement (jamais rawget / rawset), sinon la
+-- sauvegarde ne les voit pas. getProp sert aussi pour le son, plus bas.
+local function getProp(o, k)
+    if o == nil then return nil end
+    local ok, v = pcall(function() return o[k] end)
+    if ok then return v end
+    return nil
+end
+local function setProp(o, k, v)
+    pcall(function() o[k] = v end)
+end
 local function machineState(wear)
     local e = MACH[wear]
     if not e then
         -- valeurs relues de la sauvegarde (propriétés du composant d'usure)
         local sec, m
-        pcall(function() sec, m = tonumber(rawget(wear, "pecMachineSec")), tonumber(rawget(wear, "pecMachineM")) end)
+        sec, m = tonumber(getProp(wear, "pecMachineSec")), tonumber(getProp(wear, "pecMachineM"))
         e = { sec = sec or 0, m = m or 0 }
         MACH[wear] = e
     end
@@ -736,8 +748,8 @@ local function trackMachine(dt)
     local okR, on = pcall(motor.isMotorRunning, motor)
     if okR and on then e.sec = e.sec + dt end
     e.m = e.m + math.abs(motorSpeedMs(motor)) * dt
-    pcall(rawset, wear, "pecMachineSec", e.sec)
-    pcall(rawset, wear, "pecMachineM", e.m)
+    setProp(wear, "pecMachineSec", e.sec)
+    setProp(wear, "pecMachineM", e.m)
 end
 
 if VehicleWearComponent then
@@ -1426,7 +1438,13 @@ function listener:update(dt)
             if w then trackWinch(w, dt) end
         end)
         if g_isHost then pcall(trackMachine, dt) end
-        if P.trackSound then pcall(P.trackSound, dt) end
+        if P.trackSound then
+            local okS, eS = pcall(P.trackSound, dt)
+            if not okS and P.soundErr ~= tostring(eS) then
+                P.soundErr = tostring(eS)
+                log("ERREUR son : " .. P.soundErr)
+            end
+        end
         if P.trySettings and P.trySettings() then P.trySettings = nil end
     end
 end
@@ -1653,24 +1671,32 @@ local function stepEngineRestarts(dt)
         end
     end
 end
+-- Depuis le hotfix du 22/12/2026, le mod ne note plus rien dans le composant audio du jeu :
+-- ses repères sont rangés à part (MARK) et les champs du jeu sont lus par getProp().
+local MARK = setmetatable({}, { __mode = "k" })
+local function markOf(o)
+    local m = MARK[o]
+    if not m then m = {}; MARK[o] = m end
+    return m
+end
 -- ac = composant VehicleAudioComponent d'une machine (instance), fam = famille de la machine
 local function applySound(ac, fam)
-    if type(ac) ~= "table" then return end
+    if ac == nil then return end
     -- Tout à 100 % sur une machine jamais modifiée : rien à faire (pas de relance du son).
     local changed = SOUND.boost ~= 1
     for _, k in ipairs({ "idle", "idleHigh", "load", "run", "tracks" }) do
         if gainOf(k, fam) ~= 1 then changed = true end
     end
-    if not changed and not rawget(ac, "_pecTouched") then return end
-    rawset(ac, "_pecTouched", true)
-    scaleLayers(rawget(ac, "motorSoundIdle"), gainOf("idle", fam), gainOf("idleHigh", fam))
-    scaleLayers(rawget(ac, "motorSoundLoad"), gainOf("load", fam))
-    scaleLayers(rawget(ac, "motorSoundRun"), gainOf("run", fam))
-    local surface = rawget(ac, "surfaceSound")
-    scaleLayers(type(surface) == "table" and rawget(surface, "layers"), gainOf("tracks", fam))
+    if not changed and not (MARK[ac] and MARK[ac].touched) then return end
+    markOf(ac).touched = true
+    scaleLayers(getProp(ac, "motorSoundIdle"), gainOf("idle", fam), gainOf("idleHigh", fam))
+    scaleLayers(getProp(ac, "motorSoundLoad"), gainOf("load", fam))
+    scaleLayers(getProp(ac, "motorSoundRun"), gainOf("run", fam))
+    local surface = getProp(ac, "surfaceSound")
+    scaleLayers(surface ~= nil and getProp(surface, "layers"), gainOf("tracks", fam))
     local fn, ids, okIds = volumeFn(), {}, 0
     for _, group in ipairs({ "motorSoundIdle", "motorSoundLoad", "motorSoundRun" }) do
-        local layers = rawget(ac, group)
+        local layers = getProp(ac, group)
         if type(layers) == "table" then
             for _, layer in ipairs(layers) do
                 local id = type(layer) == "table" and layer.audioComponentId
@@ -1682,7 +1708,7 @@ local function applySound(ac, fam)
         end
     end
     -- moteur en marche et son jamais relancé depuis le réglage : on le relance une fois
-    if fn and okIds > 0 and rawget(ac, "isMotorOn") then
+    if fn and okIds > 0 and getProp(ac, "isMotorOn") then
         local pending = {}
         local any = false
         for id in pairs(ids) do if not SOUND_LIVE[id] then pending[id] = true; any = true end end
@@ -1701,7 +1727,7 @@ if VehicleAudioComponent and type(VehicleAudioComponent.onBodyCreated) == "funct
                 if fnName == "_setAudioComponentsActive" then
                     local isActive = ...
                     pcall(function()
-                        for _, id in pairs(rawget(self, "audioComponentIds") or {}) do
+                        for _, id in pairs(getProp(self, "audioComponentIds") or {}) do
                             if isActive then
                                 if SOUND_OFF[id] then SOUND_LIVE[id] = true end   -- relancé par le jeu après coupure
                             else
@@ -1728,9 +1754,9 @@ if VehicleAudioComponent and type(VehicleAudioComponent._updateReverseBeep) == "
     local origBeep = VehicleAudioComponent._updateReverseBeep
     local beepErr = false
     VehicleAudioComponent._updateReverseBeep = function(self, ...)
-        local before = rawget(self, "reverseBeepComponent")
+        local before = getProp(self, "reverseBeepComponent")
         local r = packResults(origBeep(self, ...))
-        local after = rawget(self, "reverseBeepComponent")
+        local after = getProp(self, "reverseBeepComponent")
         if after ~= nil and after ~= before then
             pcall(function()
                 local fam = soundFamily(self.vehicle)
@@ -1753,7 +1779,7 @@ if VehicleAudioComponent and type(VehicleAudioComponent.onHonkPressed) == "funct
     local origHonk = VehicleAudioComponent.onHonkPressed
     local hornErr = false
     VehicleAudioComponent.onHonkPressed = function(self, ...)
-        local id = rawget(self, "honkAudioComponent")
+        local id = getProp(self, "honkAudioComponent")
         if id ~= nil then
             pcall(function()
                 local fam = soundFamily(self.vehicle)
@@ -1775,9 +1801,9 @@ if VehicleAudioComponent and type(VehicleAudioComponent.onSirenStart) == "functi
     local origSiren = VehicleAudioComponent.onSirenStart
     local sirenErr = false
     VehicleAudioComponent.onSirenStart = function(self, ...)
-        local before = rawget(self, "sirenComponent")
+        local before = getProp(self, "sirenComponent")
         local r = packResults(origSiren(self, ...))
-        local after = rawget(self, "sirenComponent")
+        local after = getProp(self, "sirenComponent")
         if after ~= nil and after ~= before then
             pcall(function()
                 local fam = soundFamily(self.vehicle)
@@ -1796,11 +1822,13 @@ end
 
 -- 2) deux fois par seconde sur la machine conduite : réglage + relance si besoin
 local soundT = 0
+local pollSliders   -- défini avec les curseurs, plus bas
 local function trackSound(dt)
     if #SOUND_RESTART > 0 then stepEngineRestarts(dt) end
     soundT = soundT + (tonumber(dt) or 0)
     if soundT < 0.5 then return end
     soundT = 0
+    if pollSliders then pcall(pollSliders) end
     local root = localVehicle()
     if not valid(root) then return end
     local fam = soundFamily(root)
@@ -1834,6 +1862,16 @@ local function setVolume(fam, key, percent)
 end
 
 local slidersDone, captionsDone = false, false
+-- Relit la position des curseurs : le jeu ne prévient pas toujours le mod d'un changement.
+pollSliders = function()
+    local sm = g_settingsManager
+    if not (slidersDone and sm and sm.allSettings) then return end
+    for _, s in ipairs(SLIDERS) do
+        local setting = sm.allSettings[s.name]
+        local v = setting and tonumber(setting.currentValue)
+        if v then setVolume(s.fam, s.key, v) end
+    end
+end
 local function registerSliders(smArg)
     if slidersDone then return true end
     local sm = smArg or g_settingsManager
