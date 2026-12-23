@@ -1,4 +1,4 @@
-# Prinoth Extended Controls (WRS3) — v1.6.1
+# Prinoth Extended Controls (WRS3) — v1.6.2
 
 Réglages supplémentaires pour les dameuses **PRINOTH** (Bison X, Leitwolf, Husky) :
 décalage parallèle de la fraise, profondeur, pression d'appui, vitesse de rotation,
@@ -6,6 +6,20 @@ informations sur le treuil, un **écran de bord dynamique** avec **caméra de re
 **Leica iCON alpine** de mesure de hauteur de neige. Les touches et le réglage du son
 fonctionnent aussi sur les **Kässbohrer PistenBully** (voir « PistenBully »).
 Le mod n'agit pas sur les autres machines.
+
+## Nouveautés v1.6.2
+Corrections après le hotfix du jeu du 22/12/2026 :
+- Les curseurs de volume du son (Paramètres > Audio) agissent de nouveau sur le son.
+- Les heures moteur et les kilomètres sont de nouveau gardés dans la sauvegarde. Les valeurs
+  comptées depuis le hotfix et jamais sauvegardées sont perdues : les compteurs reprennent
+  à la dernière valeur bien sauvegardée.
+
+Autres changements :
+- Tablette Leica : l'épaisseur de neige sous la lame et sous les chenilles s'écrit en blanc
+  sur les cases foncées (gris, rouge, bleu, violet) et en noir sur les cases claires.
+- Caméra de recul : une seule caméra sert pour toute la partie. Avant, une nouvelle caméra
+  était créée à chaque redémarrage (par exemple en changeant de machine) et l'ancienne
+  restait dans la partie.
 
 ## Nouveautés v1.6.1
 Caméra de recul :
@@ -168,7 +182,8 @@ Elle affiche en direct, d'après le moteur de neige du jeu (neige mesurée deux 
 seconde, vue renouvelée en continu par tranches, qui suit la machine) :
 - en haut : l'épaisseur de neige sous la lame, la pente et le dévers de la machine
   (icônes qui suivent l'angle), l'épaisseur de neige sous les chenilles.
-  La couleur des cases suit l'échelle de la carte ;
+  La couleur des cases suit l'échelle de la carte ; la valeur est écrite en blanc sur
+  les cases foncées et en noir sur les cases claires ;
 - au centre : une vue 3D du terrain autour de la dameuse (environ 40 × 44 m), avec son
   relief par rapport au sol sous la machine, colorée selon l'épaisseur de neige :
   gris = pas de neige, puis rouge (peu), orange, jaune, vert, cyan, bleu, violet
@@ -221,7 +236,7 @@ Mod de fan, sans lien avec PRINOTH ni Leica Geosystems.
 
 ---
 
-# Prinoth Extended Controls (WRS3) — English — v1.6.1
+# Prinoth Extended Controls (WRS3) — English — v1.6.2
 
 Extra settings for **PRINOTH** groomers (Bison X, Leitwolf, Husky):
 parallel tiller offset, depth, down pressure, rotation speed,
@@ -229,6 +244,19 @@ winch information, a **live dashboard display** with a **rear-view camera** in t
 **Leica iCON alpine** snow-depth tablet. The keys and sound settings also work
 on **Kässbohrer PistenBully** groomers (see "PistenBully").
 The mod does not affect other machines.
+
+## New in v1.6.2
+Fixes after the game hotfix of 22/12/2026:
+- The sound volume sliders (Settings > Audio) change the sound again.
+- Engine hours and kilometres are kept in the savegame again. Values counted since the
+  hotfix and never saved are lost: the counters resume from the last properly saved value.
+
+Other changes:
+- Leica tablet: the snow depth under the blade and under the tracks is written in white
+  on dark tiles (grey, red, blue, purple) and in black on light tiles.
+- Rear-view camera: a single camera is used for the whole game session. Before, a new camera
+  was created on each restart (for example when switching machines) and the old one
+  stayed in the game.
 
 ## New in v1.6.1
 Rear-view camera:
@@ -389,7 +417,8 @@ It shows live, from the game's snow system (snow measured twice per second, view
 refreshed continuously slice by slice, following the machine):
 - top: snow depth under the blade, machine pitch and roll
   (icons following the angle), snow depth under the tracks.
-  Tile colors follow the map scale;
+  Tile colors follow the map scale; the value is written in white on dark tiles
+  and in black on light tiles;
 - center: a 3D view of the terrain around the groomer (about 40 × 44 m), with its
   relief relative to the ground under the machine, colored by snow depth:
   grey = no snow, then red (little), orange, yellow, green, cyan, blue, purple
